@@ -1,4 +1,6 @@
+from db.dialect import SQLiteDialect
 from db.tool import Db
+from hot_cache import HotCache, default_ttl_for_dialect
 from time import time
 import os
 from json_store import read_json
@@ -15,6 +17,40 @@ def comments_path(port_api : int):
 class ForumDb(Db):
     def __init__(self, path : str, port_api : int, port_tcp : int, dialect=None):
         super().__init__(path, port_api, port_tcp, dialect=dialect)
+        ttl_meta = default_ttl_for_dialect(self.dialect, external_enabled=True)
+        ttl_rel = default_ttl_for_dialect(self.dialect, external_enabled=False)
+        self._forum_meta_cache = HotCache(max_entries=5000, ttl_seconds=ttl_meta)
+        self._pinned_cache = HotCache(max_entries=5000, ttl_seconds=ttl_meta)
+        self._member_role_cache = HotCache(max_entries=50000, ttl_seconds=ttl_rel)
+        self._post_detail_cache = HotCache(max_entries=20000, ttl_seconds=ttl_meta)
+        self._attachments_cache = HotCache(max_entries=20000, ttl_seconds=ttl_meta)
+        self._fts5_enabled = False
+
+    def configure_hot_cache(self, ttl_seconds: float) -> None:
+        self._forum_meta_cache.configure(ttl_seconds=ttl_seconds)
+        self._pinned_cache.configure(ttl_seconds=ttl_seconds)
+        self._post_detail_cache.configure(ttl_seconds=ttl_seconds)
+        self._attachments_cache.configure(ttl_seconds=ttl_seconds)
+        if isinstance(self.dialect, SQLiteDialect):
+            self._member_role_cache.configure(ttl_seconds=ttl_seconds)
+        else:
+            self._member_role_cache.configure(ttl_seconds=0.0)
+
+    def hot_cache_stats(self) -> dict:
+        return {
+            "forum_meta": self._forum_meta_cache.stats(),
+            "pinned_post": self._pinned_cache.stats(),
+            "member_role": self._member_role_cache.stats(),
+            "post_detail": self._post_detail_cache.stats(),
+            "post_attachments": self._attachments_cache.stats(),
+        }
+
+    def _invalidate_all_caches(self):
+        self._forum_meta_cache.clear()
+        self._pinned_cache.clear()
+        self._member_role_cache.clear()
+        self._post_detail_cache.clear()
+        self._attachments_cache.clear()
     
     def create_forum_table(self):
         cmd = """
@@ -43,6 +79,15 @@ class ForumDb(Db):
         # 版块帖子列表按 (fid, pid) 游标分页
         self.execute(
             "CREATE INDEX IF NOT EXISTS idx_contents_fid ON contents(fid, pid)")
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_contents_fid_send ON contents(fid, send_time DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_contents_send ON contents(send_time DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_contents_creater ON contents(creater, fid)",
+        ):
+            try:
+                self.execute(idx_sql)
+            except Exception:
+                pass
         self.execute("""
     CREATE TABLE IF NOT EXISTS post_attachments (
         pid INTEGER NOT NULL,
@@ -85,6 +130,8 @@ class ForumDb(Db):
             "WHERE contents.fid = forums.fid AND contents.pid = forums.pinned_pid)")
         self._create_comments_table()
         self._migrate_comments_json()
+        self._setup_comment_stats()
+        self._setup_fts5()
 
     def _create_comments_table(self):
         self.execute("""
@@ -104,6 +151,124 @@ class ForumDb(Db):
         self.execute(
             "CREATE INDEX IF NOT EXISTS idx_post_comments_uid "
             "ON post_comments(uid)")
+
+    def _setup_comment_stats(self):
+        self.execute("""
+    CREATE TABLE IF NOT EXISTS post_comment_stats (
+        pid INTEGER PRIMARY KEY,
+        fid INTEGER NOT NULL,
+        comment_count INTEGER NOT NULL DEFAULT 0,
+        last_uid INTEGER,
+        last_content TEXT,
+        last_ts TEXT,
+        last_at REAL
+    )
+    """)
+        try:
+            self.execute(
+                "CREATE INDEX IF NOT EXISTS idx_post_comment_stats_fid_pid "
+                "ON post_comment_stats(fid, pid)"
+            )
+        except Exception:
+            pass
+        self._backfill_comment_stats()
+
+    def _backfill_comment_stats(self):
+        with self.lock:
+            def operation():
+                row = self.cursor.execute(
+                    "SELECT COUNT(DISTINCT pid) FROM post_comments"
+                ).fetchone()
+                comment_pids = int(row[0] or 0) if row else 0
+                if comment_pids == 0:
+                    self.conn.commit()
+                    return
+                stat_row = self.cursor.execute(
+                    "SELECT COUNT(*) FROM post_comment_stats WHERE comment_count > 0"
+                ).fetchone()
+                stat_pids = int(stat_row[0] or 0) if stat_row else 0
+                if stat_pids >= comment_pids:
+                    self.conn.commit()
+                    return
+                self.cursor.execute("DELETE FROM post_comment_stats")
+                rows = self.cursor.execute(
+                    "SELECT fid, pid, COUNT(*), MAX(created_at) FROM post_comments GROUP BY fid, pid"
+                ).fetchall()
+                for fid_val, pid_val, cnt, max_at in rows:
+                    latest = self.cursor.execute(
+                        "SELECT uid, content, time_stamp, created_at FROM post_comments "
+                        "WHERE fid = ? AND pid = ? ORDER BY created_at DESC, time_stamp DESC LIMIT 1",
+                        (fid_val, pid_val),
+                    ).fetchone()
+                    if latest:
+                        self.cursor.execute(
+                            "INSERT INTO post_comment_stats "
+                            "(pid, fid, comment_count, last_uid, last_content, last_ts, last_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (pid_val, fid_val, int(cnt), latest[0], latest[1], latest[2], latest[3]),
+                        )
+                self.conn.commit()
+            self._execute_with_retry(operation)
+
+    def _refresh_post_comment_stat_locked(self, fid: int, pid: int) -> None:
+        row = self.cursor.execute(
+            "SELECT COUNT(*) FROM post_comments WHERE fid = ? AND pid = ?",
+            (int(fid), int(pid)),
+        ).fetchone()
+        cnt = int(row[0] or 0) if row else 0
+        if cnt <= 0:
+            self.cursor.execute("DELETE FROM post_comment_stats WHERE pid = ?", (int(pid),))
+            return
+        latest = self.cursor.execute(
+            "SELECT uid, content, time_stamp, created_at FROM post_comments "
+            "WHERE fid = ? AND pid = ? ORDER BY created_at DESC, time_stamp DESC LIMIT 1",
+            (int(fid), int(pid)),
+        ).fetchone()
+        if latest:
+            self.cursor.execute(
+                "INSERT INTO post_comment_stats "
+                "(pid, fid, comment_count, last_uid, last_content, last_ts, last_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(pid) DO UPDATE SET "
+                "fid = excluded.fid, comment_count = excluded.comment_count, "
+                "last_uid = excluded.last_uid, last_content = excluded.last_content, "
+                "last_ts = excluded.last_ts, last_at = excluded.last_at",
+                (int(pid), int(fid), cnt, latest[0], latest[1], latest[2], latest[3]),
+            )
+
+    def _setup_fts5(self):
+        if not isinstance(self.dialect, SQLiteDialect):
+            self._fts5_enabled = False
+            return
+        try:
+            self.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS contents_fts USING fts5("
+                "title, content, content='contents', content_rowid='pid', tokenize='trigram')"
+            )
+            self.execute(
+                "CREATE TRIGGER IF NOT EXISTS contents_ai AFTER INSERT ON contents BEGIN "
+                "INSERT INTO contents_fts(rowid, title, content) VALUES (new.pid, new.title, new.content); END"
+            )
+            self.execute(
+                "CREATE TRIGGER IF NOT EXISTS contents_ad AFTER DELETE ON contents BEGIN "
+                "INSERT INTO contents_fts(contents_fts, rowid, title, content) VALUES ('delete', old.pid, old.title, old.content); END"
+            )
+            self.execute(
+                "CREATE TRIGGER IF NOT EXISTS contents_au AFTER UPDATE OF title, content ON contents BEGIN "
+                "INSERT INTO contents_fts(contents_fts, rowid, title, content) VALUES ('delete', old.pid, old.title, old.content); "
+                "INSERT INTO contents_fts(rowid, title, content) VALUES (new.pid, new.title, new.content); END"
+            )
+            total_posts = self.query("SELECT COUNT(*) FROM contents")[0][0]
+            indexed_docs = self.query("SELECT COUNT(*) FROM contents_fts_docsize")[0][0]
+            if int(total_posts or 0) != int(indexed_docs or 0):
+                self.execute("INSERT INTO contents_fts(contents_fts) VALUES ('rebuild')")
+            self._fts5_enabled = True
+        except Exception:
+            self._fts5_enabled = False
+
+    def rebuild_fts(self):
+        if self._fts5_enabled:
+            self.execute("INSERT INTO contents_fts(contents_fts) VALUES ('rebuild')")
 
     def _migrate_comments_json(self):
         """
@@ -170,6 +335,28 @@ class ForumDb(Db):
                     (time_stamp, created_at, int(uid), str(content), int(fid), int(pid)),
                 )
                 created = self.cursor.rowcount > 0
+                if created:
+                    existing = self.cursor.execute(
+                        "SELECT comment_count, last_at, last_ts FROM post_comment_stats WHERE pid = ?",
+                        (int(pid),),
+                    ).fetchone()
+                    if existing is None:
+                        self._refresh_post_comment_stat_locked(int(fid), int(pid))
+                    else:
+                        new_count = int(existing[0] or 0) + 1
+                        prev_at = float(existing[1] or 0.0)
+                        prev_ts = str(existing[2] or "")
+                        if (created_at, time_stamp) >= (prev_at, prev_ts):
+                            self.cursor.execute(
+                                "UPDATE post_comment_stats SET fid = ?, comment_count = ?, "
+                                "last_uid = ?, last_content = ?, last_ts = ?, last_at = ? WHERE pid = ?",
+                                (int(fid), new_count, int(uid), str(content), time_stamp, created_at, int(pid)),
+                            )
+                        else:
+                            self.cursor.execute(
+                                "UPDATE post_comment_stats SET comment_count = ? WHERE pid = ?",
+                                (new_count, int(pid)),
+                            )
                 self.conn.commit()
                 return time_stamp if created else None
 
@@ -212,23 +399,55 @@ class ForumDb(Db):
                     "WHERE fid = ? AND pid = ? AND time_stamp = ?",
                     (int(fid), int(pid), time_stamp),
                 )
+                if self.cursor.rowcount > 0:
+                    stat = self.cursor.execute(
+                        "SELECT comment_count, last_ts FROM post_comment_stats WHERE pid = ?",
+                        (int(pid),),
+                    ).fetchone()
+                    if stat is None or int(stat[0] or 0) <= 1 or str(stat[1] or "") == time_stamp:
+                        self._refresh_post_comment_stat_locked(int(fid), int(pid))
+                    else:
+                        self.cursor.execute(
+                            "UPDATE post_comment_stats SET comment_count = comment_count - 1 WHERE pid = ?",
+                            (int(pid),),
+                        )
                 self.conn.commit()
                 return creator
 
         return self._execute_with_retry(operation)
 
     def comment_summaries(self, fid, pids):
-        """批量返回每个帖子的评论数 + 最后一条评论。
-
-        需要 SQLite >= 3.25 /
-        MySQL >= 8.0
-        """
+        """批量返回每个帖子的评论数 + 最后一条评论。"""
         pids = sorted({int(pid) for pid in pids})
         if not pids:
             return {}
         summaries = {}
+        missing = []
         for start in range(0, len(pids), _COMMENT_QUERY_BATCH):
             batch = pids[start:start + _COMMENT_QUERY_BATCH]
+            placeholders = ",".join("?" * len(batch))
+            rows = self.query(
+                """SELECT pid, comment_count, last_uid, last_content, last_ts
+                     FROM post_comment_stats
+                    WHERE fid = ? AND pid IN ({}) AND comment_count > 0""".format(placeholders),
+                tuple([int(fid)] + batch),
+            )
+            found_in_batch = set()
+            for pid, total, uid, content, time_stamp in rows:
+                found_in_batch.add(int(pid))
+                summaries[int(pid)] = {
+                    "count": int(total),
+                    "last": {
+                        "time_stamp": time_stamp,
+                        "uid": uid,
+                        "content": content,
+                    },
+                }
+            # Fallback for any post_comments inserted directly bypassing add_comment()
+            if len(found_in_batch) < len(batch):
+                missing.extend(pid for pid in batch if pid not in found_in_batch)
+        for start in range(0, len(missing), _COMMENT_QUERY_BATCH):
+            batch = missing[start:start + _COMMENT_QUERY_BATCH]
             placeholders = ",".join("?" * len(batch))
             rows = self.query(
                 """SELECT c.pid, c.uid, c.content, c.time_stamp,
@@ -291,7 +510,8 @@ class ForumDb(Db):
 
         with self.lock:
             fid = self._execute_with_retry(insert_forum)
-
+        self._forum_meta_cache.invalidate(fid)
+        self._member_role_cache.invalidate((int(fid), int(creater)))
         return fid
     
     @staticmethod
@@ -301,7 +521,13 @@ class ForumDb(Db):
                 .replace("%", "\\%").replace("_", "\\_"))
 
     def query_forum_fid(self, fid):
-        return self.query("SELECT * FROM forums WHERE fid = ?", (fid,))
+        key = int(fid)
+        found, cached, token = self._forum_meta_cache.get_with_epoch(key)
+        if found:
+            return list(cached)
+        rows = tuple(self.query("SELECT * FROM forums WHERE fid = ?", (key,)))
+        self._forum_meta_cache.put_if_fresh(key, rows, token)
+        return list(rows)
     
     def query_forum_forumname(self, forumname):
         return self.query(
@@ -312,7 +538,13 @@ class ForumDb(Db):
         return self.query("SELECT * FROM forums WHERE creater = ?", (creater,))
     
     def query_post_pid(self, fid : int, pid : int):
-        return self.query("SELECT * FROM contents WHERE pid = ? and fid = ?", (pid, fid))
+        key = (int(fid), int(pid))
+        found, cached, token = self._post_detail_cache.get_with_epoch(key)
+        if found:
+            return list(cached)
+        rows = tuple(self.query("SELECT * FROM contents WHERE pid = ? and fid = ?", (key[1], key[0])))
+        self._post_detail_cache.put_if_fresh(key, rows, token)
+        return list(rows)
     
     def query_post_title(self, fid : int, title : str):
         return self.query(
@@ -382,6 +614,22 @@ class ForumDb(Db):
             )
         ]
 
+    def _search_posts_fts(self, query_text: str, fid, offset: int, limit: int):
+        fts_query = '"' + query_text.replace('"', '""') + '"'
+        where = "contents_fts MATCH ?"
+        params = [fts_query]
+        if fid is not None:
+            where += " AND c.fid = ?"
+            params.append(fid)
+        base = "FROM contents_fts CROSS JOIN contents c ON c.pid = contents_fts.rowid WHERE " + where
+        total = self.query("SELECT COUNT(*) " + base, tuple(params))[0][0]
+        posts = self.query(
+            "SELECT c.fid, c.pid, c.title, c.creater, c.content, c.send_time "
+            + base + " ORDER BY c.send_time DESC LIMIT ? OFFSET ?",
+            tuple(params + [limit, offset]),
+        )
+        return posts, total
+
     def search(self, query_text: str, fid=None, offset: int = 0, limit: int = 30):
         """搜索功能（xsfx requestd）"""
         escaped = "%{}%".format(query_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"))
@@ -389,6 +637,12 @@ class ForumDb(Db):
             "SELECT fid, forumname, introduction, post_num FROM forums WHERE forumname LIKE ? ESCAPE '\\' OR introduction LIKE ? ESCAPE '\\' ORDER BY post_num DESC LIMIT ? OFFSET ?",
             (escaped, escaped, limit, offset),
         ) if fid is None else []
+        if self._fts5_enabled and len(query_text) >= 3 and len(query_text.strip()) >= 3:
+            try:
+                posts, total = self._search_posts_fts(query_text, fid, offset, limit)
+                return forum_rows, posts, total
+            except Exception:
+                pass
         where = "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')"
         params = [escaped, escaped]
         if fid is not None:
@@ -433,25 +687,47 @@ class ForumDb(Db):
         with self.lock:
             pid = self._execute_with_retry(insert_post, ambiguous_is_fatal=True)
 
+        if pid is not False:
+            self._forum_meta_cache.invalidate(int(fid))
+            self._post_detail_cache.invalidate((int(fid), int(pid)))
+            self._attachments_cache.invalidate(int(pid))
         return pid
 
     def get_post_attachments(self, pids) -> dict:
-        pids = list(pids)
-        if not pids:
+        pid_list = list(dict.fromkeys(int(pid) for pid in pids))
+        if not pid_list:
             return {}
-        placeholders = ",".join("?" * len(pids))
-        rows = self.query(
-            """SELECT pid, position, file_hash, display_name FROM post_attachments
-               WHERE pid IN ({}) ORDER BY pid, position""".format(placeholders),
-            tuple(pids),
-        )
         result = {}
-        for pid, position, file_hash, display_name in rows:
-            result.setdefault(pid, []).append({
-                "hash": file_hash,
-                "position": position,
-                "display_name": display_name,
-            })
+        missing = []
+        tokens = {}
+        for pid in pid_list:
+            found, cached, token = self._attachments_cache.get_with_epoch(pid)
+            if found:
+                if cached:
+                    result[pid] = [dict(item) for item in cached]
+            else:
+                missing.append(pid)
+                tokens[pid] = token
+        for start in range(0, len(missing), _COMMENT_QUERY_BATCH):
+            batch = missing[start:start + _COMMENT_QUERY_BATCH]
+            placeholders = ",".join("?" * len(batch))
+            rows = self.query(
+                """SELECT pid, position, file_hash, display_name FROM post_attachments
+                   WHERE pid IN ({}) ORDER BY pid, position""".format(placeholders),
+                tuple(batch),
+            )
+            grouped = {}
+            for pid, position, file_hash, display_name in rows:
+                grouped.setdefault(int(pid), []).append({
+                    "hash": file_hash,
+                    "position": position,
+                    "display_name": display_name,
+                })
+            for pid in batch:
+                items = grouped.get(pid, [])
+                self._attachments_cache.put_if_fresh(pid, tuple(items), tokens[pid])
+                if items:
+                    result[pid] = [dict(item) for item in items]
         return result
 
     def count_file_references(self, file_hash : str) -> int:
@@ -486,32 +762,45 @@ class ForumDb(Db):
                 self.conn.commit()
                 return pinned
 
-        return self._execute_with_retry(operation)
+        pinned = self._execute_with_retry(operation)
+        self._forum_meta_cache.invalidate(int(fid))
+        self._pinned_cache.invalidate(int(fid))
+        return pinned
 
     def unpin_post(self, fid : int):
         self.execute("UPDATE forums SET pinned_pid = NULL WHERE fid = ?", (fid,))
+        self._forum_meta_cache.invalidate(int(fid))
+        self._pinned_cache.invalidate(int(fid))
         return True
 
     def get_pinned_pid(self, fid : int):
+        key = int(fid)
+        found, cached, token = self._pinned_cache.get_with_epoch(key)
+        if found:
+            return cached
+        val = None
         try:
-            row = self.query("SELECT pinned_pid FROM forums WHERE fid = ?", (fid,))
+            row = self.query("SELECT pinned_pid FROM forums WHERE fid = ?", (key,))
             if row and row[0][0] is not None:
-                return row[0][0]
+                val = row[0][0]
         except Exception:
             pass
-        return None
+        self._pinned_cache.put_if_fresh(key, val, token)
+        return val
 
     def add_member(self, fid : int, uid : int, role : int = 0):
         self.execute(
             "INSERT OR REPLACE INTO forum_members (fid, uid, role, join_time) VALUES (?, ?, ?, ?)",
             (fid, uid, role, time())
         )
+        self._member_role_cache.invalidate((int(fid), int(uid)))
         return True
 
     def remove_member(self, fid : int, uid : int):
         self.execute(
             "DELETE FROM forum_members WHERE fid = ? AND uid = ?", (fid, uid)
         )
+        self._member_role_cache.invalidate((int(fid), int(uid)))
         return True
 
     def change_member_role(self, fid : int, uid : int, role : int):
@@ -519,6 +808,7 @@ class ForumDb(Db):
             "UPDATE forum_members SET role = ? WHERE fid = ? AND uid = ?",
             (role, fid, uid)
         )
+        self._member_role_cache.invalidate((int(fid), int(uid)))
         return True
 
     def list_members(self, fid : int):
@@ -528,12 +818,16 @@ class ForumDb(Db):
         )
 
     def get_member_role(self, fid : int, uid : int):
+        key = (int(fid), int(uid))
+        found, cached, token = self._member_role_cache.get_with_epoch(key)
+        if found:
+            return cached
         row = self.query(
-            "SELECT role FROM forum_members WHERE fid = ? AND uid = ?", (fid, uid)
+            "SELECT role FROM forum_members WHERE fid = ? AND uid = ?", key
         )
-        if row:
-            return row[0][0]
-        return None
+        val = row[0][0] if row else None
+        self._member_role_cache.put_if_fresh(key, val, token)
+        return val
 
     def is_member(self, fid : int, uid : int):
         return self.get_member_role(fid, uid) is not None
@@ -552,10 +846,17 @@ class ForumDb(Db):
                 self.cursor.execute("DELETE FROM contents WHERE fid = ?", (fid,))
                 self.cursor.execute("DELETE FROM forum_members WHERE fid = ?", (fid,))
                 self.cursor.execute("DELETE FROM post_comments WHERE fid = ?", (fid,))
+                self.cursor.execute("DELETE FROM post_comment_stats WHERE fid = ?", (fid,))
                 self.conn.commit()
                 return attachment_hashes
 
             attachment_hashes = self._execute_with_retry(operation)
+        fid_int = int(fid)
+        self._forum_meta_cache.invalidate(fid_int)
+        self._pinned_cache.invalidate(fid_int)
+        self._member_role_cache.invalidate_predicate(lambda k: k[0] == fid_int)
+        self._post_detail_cache.invalidate_predicate(lambda k: k[0] == fid_int)
+        self._attachments_cache.clear()
         self._drop_legacy_forum_table(fid)
         return attachment_hashes
 
@@ -578,6 +879,7 @@ class ForumDb(Db):
             self.cursor.execute("DELETE FROM post_attachments WHERE pid = ?", (pid,))
             self.cursor.execute(
                 "DELETE FROM post_comments WHERE fid = ? AND pid = ?", (fid, pid))
+            self.cursor.execute("DELETE FROM post_comment_stats WHERE pid = ?", (pid,))
             self.cursor.execute(
                 "UPDATE forums SET post_num = CASE WHEN post_num > 0 THEN post_num - 1 ELSE 0 END, "
                 "pinned_pid = CASE WHEN pinned_pid = ? THEN NULL ELSE pinned_pid END WHERE fid = ?",
@@ -588,6 +890,10 @@ class ForumDb(Db):
 
         with self.lock:
             attachment_hashes = self._execute_with_retry(do_delete)
+        self._forum_meta_cache.invalidate(int(fid))
+        self._pinned_cache.invalidate(int(fid))
+        self._post_detail_cache.invalidate((int(fid), int(pid)))
+        self._attachments_cache.invalidate(int(pid))
         return attachment_hashes
 
     def clean_user_content(self, uid : int, return_attachment_hashes=False):
@@ -614,6 +920,7 @@ class ForumDb(Db):
                     self.cursor.execute("DELETE FROM contents WHERE fid = ?", (fid, ))
                     self.cursor.execute("DELETE FROM forum_members WHERE fid = ?", (fid,))
                     self.cursor.execute("DELETE FROM post_comments WHERE fid = ?", (fid,))
+                    self.cursor.execute("DELETE FROM post_comment_stats WHERE fid = ?", (fid,))
 
                 self.cursor.execute("SELECT fid FROM forums")
                 remaining_forums = [row[0] for row in self.cursor.fetchall()]
@@ -638,6 +945,7 @@ class ForumDb(Db):
                         self.cursor.execute(
                             "DELETE FROM post_comments WHERE fid = ? AND pid = ?",
                             (fid, pid))
+                        self.cursor.execute("DELETE FROM post_comment_stats WHERE pid = ?", (pid,))
                     self.cursor.execute("DELETE FROM contents WHERE creater = ? and fid = ?", (uid, fid))
                     self.cursor.execute(
                         "UPDATE forums SET post_num = CASE WHEN post_num >= ? THEN post_num - ? ELSE 0 END, "
@@ -648,13 +956,19 @@ class ForumDb(Db):
                     )
 
                 # 该用户留下的评论一并删除（帖子/版块已删的评论前面已按 fid/pid 清掉）
+                affected_pairs = self.cursor.execute(
+                    "SELECT DISTINCT fid, pid FROM post_comments WHERE uid = ?", (uid,)
+                ).fetchall()
                 self.cursor.execute("DELETE FROM post_comments WHERE uid = ?", (uid,))
+                for afid, apid in affected_pairs:
+                    self._refresh_post_comment_stat_locked(afid, apid)
 
                 self.conn.commit()
                 return deleted_forums, deleted_posts, deleted_attachment_hashes
 
             deleted_forums, deleted_posts, deleted_attachment_hashes = self._execute_with_retry(operation)
 
+        self._invalidate_all_caches()
         for fid in deleted_forums:
             self._drop_legacy_forum_table(fid)
         if return_attachment_hashes:

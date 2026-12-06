@@ -25,28 +25,40 @@ class UserDb(Db):
         ttl_profile = default_ttl_for_dialect(self.dialect, external_enabled=True)
         ttl_relation = default_ttl_for_dialect(self.dialect, external_enabled=False)
         self._uid_cache = HotCache(max_entries=10000, ttl_seconds=ttl_profile)
+        self._username_cache = HotCache(max_entries=50000, ttl_seconds=ttl_profile)
         self._privacy_cache = HotCache(max_entries=10000, ttl_seconds=ttl_profile)
         self._friend_cache = HotCache(max_entries=50000, ttl_seconds=ttl_relation)
+        self._session_cache = HotCache(max_entries=50000, ttl_seconds=ttl_relation)
 
     def configure_hot_cache(self, ttl_seconds: float) -> None:
         self._uid_cache.configure(ttl_seconds=ttl_seconds)
+        self._username_cache.configure(ttl_seconds=ttl_seconds)
         self._privacy_cache.configure(ttl_seconds=ttl_seconds)
         if isinstance(self.dialect, SQLiteDialect):
             self._friend_cache.configure(ttl_seconds=ttl_seconds)
+            self._session_cache.configure(ttl_seconds=ttl_seconds)
         else:
             self._friend_cache.configure(ttl_seconds=0.0)
+            self._session_cache.configure(ttl_seconds=0.0)
 
     def hot_cache_stats(self) -> dict:
         return {
             "uid_query": self._uid_cache.stats(),
+            "username_map": self._username_cache.stats(),
             "privacy_flags": self._privacy_cache.stats(),
             "is_friend": self._friend_cache.stats(),
+            "session_identity": self._session_cache.stats(),
         }
 
     def _invalidate_user_cache(self, uid: int) -> None:
         uid = int(uid)
         self._uid_cache.invalidate(uid)
+        self._username_cache.invalidate(uid)
         self._privacy_cache.invalidate(uid)
+
+    def _invalidate_session_cache_uid(self, uid: int) -> None:
+        uid_int = int(uid)
+        self._session_cache.invalidate_predicate(lambda k: k[0] == uid_int)
 
     def _invalidate_friend_cache(self, uida: int, uidb: int) -> None:
         a, b = int(uida), int(uidb)
@@ -165,6 +177,51 @@ class UserDb(Db):
         rows = self.query("SELECT * FROM users WHERE uid = ?", (key,))
         self._uid_cache.put_if_fresh(key, tuple(tuple(r) for r in rows), token)
         return rows
+
+    def get_usernames_map(self, uids) -> dict:
+        """批量查询 uid -> username，优先走 _username_cache。"""
+        uid_list = []
+        seen = set()
+        for u in (uids or ()):
+            if isinstance(u, bool) or u is None:
+                continue
+            try:
+                uid_int = int(u)
+            except (TypeError, ValueError):
+                continue
+            if uid_int not in seen:
+                seen.add(uid_int)
+                uid_list.append(uid_int)
+        if not uid_list:
+            return {}
+        result = {}
+        missing = []
+        tokens = {}
+        for uid_int in uid_list:
+            found, cached, token = self._username_cache.get_with_epoch(uid_int)
+            if found:
+                if cached is not None:
+                    result[uid_int] = cached
+            else:
+                missing.append(uid_int)
+                tokens[uid_int] = token
+        for start in range(0, len(missing), 500):
+            chunk = missing[start:start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.query(
+                "SELECT uid, username FROM users WHERE uid IN ({})".format(placeholders),
+                tuple(chunk),
+            )
+            found_in_chunk = set()
+            for uid_val, uname in rows:
+                uid_int = int(uid_val)
+                found_in_chunk.add(uid_int)
+                result[uid_int] = uname
+                self._username_cache.put_if_fresh(uid_int, uname, tokens[uid_int])
+            for uid_int in chunk:
+                if uid_int not in found_in_chunk:
+                    self._username_cache.put_if_fresh(uid_int, None, tokens[uid_int])
+        return result
 
     def username_query(self, username : str):
         return self.query("SELECT * FROM users WHERE username = ?",  (username,))
@@ -531,14 +588,33 @@ class UserDb(Db):
         一条查询完成 token 登记 / 会话有效性 / 用户 / auth_version 校验
         """
         now = time.time() if now is None else now
+        try:
+            uid_int = int(uid)
+        except (TypeError, ValueError):
+            uid_int = uid
+        cache_key = (uid_int, str(jti), str(sid))
+        found, cached, token = self._session_cache.get_with_epoch(cache_key)
+        if found:
+            stat, auth_version, expires_at = cached
+            if now < expires_at:
+                return (stat, auth_version)
+            self._session_cache.invalidate(cache_key)
+            return None
         rows = self.query(
-            "SELECT u.stat, COALESCE(u.auth_version, 0) FROM users u "
+            "SELECT u.stat, COALESCE(u.auth_version, 0), s.expires_at FROM users u "
             "JOIN tokens t ON t.jti = ? AND t.uid = u.uid "
             "JOIN auth_sessions s ON s.session_id = ? AND s.uid = u.uid "
             "WHERE u.uid = ? AND s.revoked_at IS NULL AND s.expires_at > ?",
             (jti, sid, uid, now),
         )
-        return rows[0] if rows else None
+        if not rows:
+            return None
+        row = rows[0]
+        if len(row) >= 3:
+            stat, auth_version, exp = row[0], row[1], float(row[2])
+            self._session_cache.put_if_fresh(cache_key, (stat, auth_version, exp), token)
+            return (stat, auth_version)
+        return row
 
     def session_is_active(self, session_id, uid=None, now=None):
         now = time.time() if now is None else now
@@ -575,8 +651,18 @@ class UserDb(Db):
                     rows = self.cursor.execute(
                         "SELECT jti FROM tokens WHERE uid = ? ORDER BY issued_at DESC", (uid,)
                     ).fetchall()
+                    pruned = []
                     for (stale_jti,) in rows[64:]:
                         self.cursor.execute("DELETE FROM tokens WHERE jti = ?", (stale_jti,))
+                        pruned.append(str(stale_jti))
+                    self.conn.commit()
+                    if pruned:
+                        pruned_set = set(pruned)
+                        uid_int = int(uid)
+                        self._session_cache.invalidate_predicate(
+                            lambda k: k[0] == uid_int and k[1] in pruned_set
+                        )
+                    return rotated
                 self.conn.commit()
                 return rotated
 
@@ -597,6 +683,8 @@ class UserDb(Db):
                 query += " AND uid = ?"
                 params.append(uid)
             self.execute(query, tuple(params))
+            sid_str = str(session_id)
+            self._session_cache.invalidate_predicate(lambda k: k[2] == sid_str)
             return True
         except Exception as e:
             print(e)
@@ -610,6 +698,7 @@ class UserDb(Db):
                 "WHERE uid = ? AND revoked_at IS NULL",
                 (now, reason, uid),
             )
+            self._invalidate_session_cache_uid(uid)
             return True
         except Exception as e:
             print(e)
@@ -754,6 +843,7 @@ class UserDb(Db):
                 "WHERE uid = ? AND device_id = ? AND revoked_at IS NULL",
                 (now, reason, uid, device_id),
             )
+            self._invalidate_session_cache_uid(uid)
             return True
         except Exception as e:
             print(e)
@@ -866,6 +956,11 @@ class UserDb(Db):
         """按 jti 移除某用户的词元"""
         try:
             self.execute("DELETE FROM tokens WHERE jti = ? AND uid = ?", (jti, uid))
+            jti_str = str(jti)
+            uid_int = int(uid)
+            self._session_cache.invalidate_predicate(
+                lambda k: k[0] == uid_int and k[1] == jti_str
+            )
             return True
         except Exception as e:
             print(e)
@@ -887,6 +982,7 @@ class UserDb(Db):
         now = time.time() if now is None else now
         try:
             self.execute("DELETE FROM tokens WHERE expires_at < ?", (now,))
+            self._session_cache.clear()
             return True
         except Exception as e:
             print(e)
@@ -896,6 +992,7 @@ class UserDb(Db):
         """删除某用户的全部 token 登记（用户删除时清理"""
         try:
             self.execute("DELETE FROM tokens WHERE uid = ?", (uid,))
+            self._invalidate_session_cache_uid(uid)
             return True
         except Exception as e:
             print(e)
@@ -922,6 +1019,7 @@ class UserDb(Db):
             with self.lock:
                 self._invalidate_auth_locked(uid)
                 self.conn.commit()
+            self._invalidate_session_cache_uid(uid)
             return True
 
         try:
@@ -1279,12 +1377,14 @@ class UserDb(Db):
                 self.conn.commit()
                 if changed:
                     self._invalidate_user_cache(uid)
+                    self._invalidate_session_cache_uid(uid)
                 return changed
         return self._execute_with_retry(operation)
 
     def change_auth(self, oped : int, new_auth : str):
         self.execute("UPDATE users SET stat = ? where uid = ?", (new_auth, oped))
         self._invalidate_user_cache(oped)
+        self._invalidate_session_cache_uid(oped)
 
     def activate_pending_user(self, uid: int, email: str) -> bool:
         def operation():
@@ -1297,6 +1397,7 @@ class UserDb(Db):
                 self.conn.commit()
                 if activated:
                     self._invalidate_user_cache(uid)
+                    self._invalidate_session_cache_uid(uid)
                 return activated
 
         return self._execute_with_retry(operation)
@@ -1334,6 +1435,8 @@ class UserDb(Db):
                     self._invalidate_auth_locked(uid)
                 self.conn.commit()
                 self._invalidate_user_cache(uid)
+                if password is not _UNSET or stat is not _UNSET:
+                    self._invalidate_session_cache_uid(uid)
                 return True
 
             try:
@@ -1369,6 +1472,8 @@ class UserDb(Db):
                     self._invalidate_auth_locked(uid)
                 self.conn.commit()
                 self._invalidate_user_cache(uid)
+                if password is not _UNSET or stat is not _UNSET:
+                    self._invalidate_session_cache_uid(uid)
                 return True
 
             try:
@@ -1388,6 +1493,7 @@ class UserDb(Db):
                 self.cursor.execute("DELETE FROM users WHERE uid = ?", (uid,))
                 self.conn.commit()
                 self._invalidate_user_cache(uid)
+                self._invalidate_session_cache_uid(uid)
                 uid_int = int(uid)
                 self._friend_cache.invalidate_predicate(lambda k: k[0] == uid_int or k[1] == uid_int)
                 return True
@@ -1415,6 +1521,7 @@ class UserDb(Db):
                 self.cursor.execute("DELETE FROM users WHERE uid = ?", (uid,))
                 self.conn.commit()
                 self._invalidate_user_cache(uid)
+                self._invalidate_session_cache_uid(uid)
                 uid_int = int(uid)
                 self._friend_cache.invalidate_predicate(lambda k: k[0] == uid_int or k[1] == uid_int)
                 return True

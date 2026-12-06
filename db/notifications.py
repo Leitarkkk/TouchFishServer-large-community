@@ -1,4 +1,5 @@
 from db.tool import Db
+from hot_cache import HotCache, default_ttl_for_dialect
 import json
 import time
 
@@ -23,10 +24,20 @@ class NotificationsDb(Db):
         super().__init__(path, port_api, -1, dialect=dialect)
         quote = self.dialect.identifier_quote
         self._meta_key = f"{quote}key{quote}"
+        ttl = default_ttl_for_dialect(self.dialect, external_enabled=True)
+        self._unread_cache = HotCache(max_entries=50000, ttl_seconds=ttl)
         self._ensure_unified_table()
         self._migrate_new_columns()
         self._migrate_legacy_tables()
         self._purge_transient_events()
+
+    def configure_hot_cache(self, ttl_seconds: float) -> None:
+        self._unread_cache.configure(ttl_seconds=ttl_seconds)
+
+    def hot_cache_stats(self) -> dict:
+        return {
+            "notifications_unread": self._unread_cache.stats(),
+        }
 
     def _ensure_unified_table(self):
         """统一通知表"""
@@ -50,6 +61,14 @@ CREATE TABLE IF NOT EXISTS notification_meta (
             "CREATE INDEX IF NOT EXISTS idx_notifications_uid_ts "
             "ON notifications (uid, time_stamp)"
         )
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications (uid, kind, read_at)",
+            "CREATE INDEX IF NOT EXISTS idx_notifications_uid_kind_ts ON notifications (uid, kind, time_stamp DESC, id DESC)",
+        ):
+            try:
+                self.execute(idx_sql)
+            except Exception:
+                pass
 
     def _migrate_new_columns(self):
         """为旧 db补 read_at / kind 列，并回填历史数据（仅首次，幂等）。
@@ -205,6 +224,7 @@ CREATE TABLE IF NOT EXISTS notification_meta (
         """删除用户的所有通知"""
         uid = int(uid)
         self.execute("DELETE FROM notifications WHERE uid = ?", (uid,))
+        self._unread_cache.invalidate(uid)
 
     @staticmethod
     def _event_kind(event: dict) -> int:
@@ -218,6 +238,7 @@ CREATE TABLE IF NOT EXISTS notification_meta (
             "INSERT INTO notifications (uid, time_stamp, info, kind) VALUES (?, ?, ?, ?)",
             (uid, ts, self._serialize_event(event), self._event_kind(self._as_dict(event))),
         )
+        self._unread_cache.invalidate(uid)
         return {"id": nid, "time_stamp": ts}
 
     def add_events(self, uid_and_events) -> list:
@@ -247,6 +268,8 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 return inserted
 
             ids = self._execute_with_retry(operation, ambiguous_is_fatal=True)
+        for uid_val, _, _, _ in values:
+            self._unread_cache.invalidate(uid_val)
         records = []
         for index, (uid, ts, _, _) in enumerate(values):
             nid = ids[index] if index < len(ids) else None
@@ -302,7 +325,10 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 self.conn.commit()
                 return len(updates)
 
-            return self._execute_with_retry(operation)
+            removed = self._execute_with_retry(operation)
+            if removed:
+                self._unread_cache.clear()
+            return removed
 
     def query_events_after(self, uid: int, time_stamp, limit: int = None,
                            offset: int = 0):
@@ -359,12 +385,17 @@ CREATE TABLE IF NOT EXISTS notification_meta (
 
     def unread_count(self, uid: int) -> int:
         uid = int(uid)
+        found, cached, token = self._unread_cache.get_with_epoch(uid)
+        if found:
+            return cached
         rows = self.query(
             "SELECT COUNT(*) FROM notifications "
             "WHERE uid = ? AND (kind IS NULL OR kind = 0) AND read_at IS NULL",
             (uid,),
         )
-        return rows[0][0] if rows and rows[0][0] is not None else 0
+        cnt = int(rows[0][0]) if rows and rows[0][0] is not None else 0
+        self._unread_cache.put_if_fresh(uid, cnt, token)
+        return cnt
 
     def mark_read_until(self, uid: int, time_stamp) -> int:
         """把指定时间戳及之前的系统通知全部标为已读，返回影响数。"""
@@ -380,7 +411,10 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 changed = self.cursor.rowcount
                 self.conn.commit()
                 return changed
-            return self._execute_with_retry(operation)
+            changed = self._execute_with_retry(operation)
+        if changed:
+            self._unread_cache.invalidate(uid)
+        return changed
 
     def mark_read_ids(self, uid: int, ids) -> int:
         """把指定 id 的系统通知标为已读，返回影响数。"""
@@ -400,7 +434,10 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 changed = self.cursor.rowcount
                 self.conn.commit()
                 return changed
-            return self._execute_with_retry(operation)
+            changed = self._execute_with_retry(operation)
+        if changed:
+            self._unread_cache.invalidate(uid)
+        return changed
 
     def mark_all_read(self, uid: int) -> int:
         uid = int(uid)
@@ -414,7 +451,10 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 changed = self.cursor.rowcount
                 self.conn.commit()
                 return changed
-            return self._execute_with_retry(operation)
+            changed = self._execute_with_retry(operation)
+        if changed:
+            self._unread_cache.invalidate(uid)
+        return changed
 
     def list_events_after(self, uid: int, time_stamp):
         events = []
@@ -449,6 +489,7 @@ CREATE TABLE IF NOT EXISTS notification_meta (
             "DELETE FROM notifications WHERE uid = ? AND time_stamp <= ?",
             (uid, time_stamp),
         )
+        self._unread_cache.invalidate(uid)
         return True
 
     def delete_events_by_sender(self, uid: int, event: str, sender: int) -> int:
@@ -477,6 +518,7 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 "DELETE FROM notifications WHERE id IN ({})".format(placeholders),
                 tuple(target_ids),
             )
+            self._unread_cache.invalidate(uid)
         return len(target_ids)
 
     def delete_event_ids(self, uid: int, ids) -> int:
@@ -508,9 +550,11 @@ CREATE TABLE IF NOT EXISTS notification_meta (
                 ),
                 tuple([uid] + safe_ids),
             )
+            self._unread_cache.invalidate(uid)
         return removed
 
     def delete_all_events(self, uid: int) -> bool:
         uid = int(uid)
         self.execute("DELETE FROM notifications WHERE uid = ?", (uid,))
+        self._unread_cache.invalidate(uid)
         return True

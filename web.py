@@ -391,6 +391,14 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
     def _is_http_plaintext_allowed(req):
         cfg = read_config()
         peer_ip = req.environ.get("tf.peer_ip") or req.remote_addr
+        edge_secret = cfg.get("edge_bridge_secret")
+        if (
+            isinstance(edge_secret, str)
+            and edge_secret
+            and peer_ip in ("127.0.0.1", "::1")
+            and hmac.compare_digest(req.headers.get("X-TF-Edge-Secret", ""), edge_secret)
+        ):
+            return True
         return is_plaintext_allowed(peer_ip, req.headers, cfg)
 
     _route_api = return_app_route(
@@ -694,7 +702,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             ttl = max(0.0, float(cfg["hot_cache_ttl_seconds"]))
         except (TypeError, ValueError):
             return
-        for cursor in (user_cursor, group_cursor, punishments_cursor, messages_cursor):
+        for cursor in (
+            user_cursor,
+            group_cursor,
+            punishments_cursor,
+            messages_cursor,
+            forum_cursor,
+            notification_cursor,
+            file_cursor,
+        ):
             if cursor is not None and hasattr(cursor, "configure_hot_cache"):
                 cursor.configure_hot_cache(ttl)
 
@@ -1600,9 +1616,28 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if not limiter.is_allowed(ip, endpoint, route.rule if route else None):
             return "Too Many Requests", 429
 
+    _rsa_pub_cache = {"mtime": None, "data": None}
+
     @app.route("/get_rsa_pub")
     def get_rsa_key():
-        return send_file("res/{}/secret/pub.pem".format(port_api), download_name="{}.pem".format(port_api))
+        pub_path = "res/{}/secret/pub.pem".format(port_api)
+        try:
+            mtime = os.path.getmtime(pub_path)
+            if _rsa_pub_cache["mtime"] != mtime or _rsa_pub_cache["data"] is None:
+                with open(pub_path, "rb") as f:
+                    _rsa_pub_cache["data"] = f.read()
+                _rsa_pub_cache["mtime"] = mtime
+            return Response(
+                _rsa_pub_cache["data"],
+                status=200,
+                mimetype="application/x-pem-file",
+                headers={
+                    "Cache-Control": "public, max-age=300",
+                    "Content-Disposition": 'attachment; filename="{}.pem"'.format(port_api),
+                },
+            )
+        except OSError:
+            return send_file(pub_path, download_name="{}.pem".format(port_api))
 
     def _wellknown_response(document, status=200):
         response = Response(
@@ -3534,9 +3569,30 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             {"uid": row[0], "username": row[1]} for row in rows if row[0] != uid
         ], ensure_ascii=False)
 
+    _info_cache = {"ts": 0.0, "mtime": None, "body": None}
+
     @app.route("/info")
     def info():
-        return serialize_server_settings(read_config())
+        cfg_path = "res/{}/config.json".format(port_api)
+        now = time.time()
+        try:
+            mtime = os.path.getmtime(cfg_path)
+        except OSError:
+            mtime = None
+        if (
+            _info_cache["body"] is None
+            or (now - _info_cache["ts"]) >= 2.0
+            or (mtime is not None and _info_cache["mtime"] != mtime)
+        ):
+            _info_cache["body"] = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
+            _info_cache["ts"] = now
+            _info_cache["mtime"] = mtime
+        return Response(
+            _info_cache["body"],
+            status=200,
+            mimetype="application/json",
+            headers={"Cache-Control": "public, max-age=2"},
+        )
 
 
     @api("/auth/platform/bind", methods=["POST"])
@@ -7160,14 +7216,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             }
 
         direct_puids = [k for k in partner_map.keys() if k >= 0]
-        username_map = {}
-        if direct_puids:
-            placeholders = ",".join("?" * len(direct_puids))
-            uname_rows = user_cursor.query(
-                "SELECT uid, username FROM users WHERE uid IN ({})".format(placeholders),
-                tuple(direct_puids)
-            )
-            username_map = {r[0]: r[1] for r in uname_rows}
+        username_map = user_cursor.get_usernames_map(direct_puids) if direct_puids else {}
 
         preferences = messages_cursor.get_room_preferences(uid)
         result = []

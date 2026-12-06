@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -47,11 +48,31 @@ class Db:
         self.lock = threading.Lock()
         # 每线程一个独立连接，避免单连接 + 单锁把读也串行化。
         self._local = threading.local()
+        self._conns_lock = threading.Lock()
+        self._open_conns = set()
+        self._wal_stop = threading.Event()
+        self._wal_thread = None
         # 初始化主线程连接（触发 WAL 等 PRAGMA）。
         _ = self.conn
+        if (
+            self.WAL_mode
+            and isinstance(self.dialect, SQLiteDialect)
+            and isinstance(self.path, str)
+            and self.path
+            and self.path != ":memory:"
+            and not self.path.startswith("file:")
+        ):
+            self._wal_thread = threading.Thread(
+                target=self._wal_checkpoint_loop,
+                name="db-wal-checkpointer",
+                daemon=True,
+            )
+            self._wal_thread.start()
 
     def _init_thread(self):
         conn = self.dialect.connect(self.path)
+        with self._conns_lock:
+            self._open_conns.add(conn)
         self._local.conn = conn
         self._local.cursor = CursorProxy(conn.cursor(), self.dialect, conn)
 
@@ -74,12 +95,32 @@ class Db:
     def _reconnect(self):
         try:
             if hasattr(self._local, 'conn') and self._local.conn:
-                self._local.conn.close()
+                old = self._local.conn
+                with self._conns_lock:
+                    self._open_conns.discard(old)
+                old.close()
         except Exception:
             pass
         self._local.conn = None
         self._local.cursor = None
         self._init_thread()
+
+    def _wal_checkpoint_loop(self):
+        import sqlite3
+        wal_path = self.path + "-wal"
+        while not self._wal_stop.wait(2.0):
+            try:
+                if not os.path.exists(wal_path):
+                    continue
+                if os.path.getsize(wal_path) < 8 * 1024 * 1024:
+                    continue
+                conn = sqlite3.connect(self.path, timeout=1.0)
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                finally:
+                    conn.close()
+            except Exception:
+                pass
 
     def _is_retryable(self, exc) -> bool:
         error_types = self.dialect.retryable_error_types or (
@@ -130,7 +171,8 @@ class Db:
             else:
                 self.cursor.execute(command)
             result = self.cursor.fetchall()
-            self.conn.commit()  # 关闭读事务，释放 REPEATABLE READ 快照
+            if not isinstance(self.dialect, SQLiteDialect) or getattr(self.conn, "in_transaction", False):
+                self.conn.commit()  # 关闭读事务，释放 REPEATABLE READ 快照
             return result
         return self._execute_with_retry(operation)
 
@@ -146,12 +188,23 @@ class Db:
                 return lastrowid
         return self._execute_with_retry(operation)
 
+    def close_all(self):
+        self._wal_stop.set()
+        if self._wal_thread is not None and self._wal_thread.is_alive():
+            self._wal_thread.join(timeout=1.0)
+        with self._conns_lock:
+            conns = list(self._open_conns)
+            self._open_conns.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self._local.conn = None
+        self._local.cursor = None
+
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        try:
-            if hasattr(self._local, 'conn') and self._local.conn:
-                self._local.conn.close()
-        except Exception:
-            pass
+        self.close_all()

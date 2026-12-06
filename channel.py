@@ -11,9 +11,12 @@ import asyncio
 import base64
 import os
 import threading
+import hmac
 import logging
 import math
+import struct
 from collections import defaultdict, deque
+from types import SimpleNamespace
 from mention_utils import resolve_mentioned_uids, should_alert, alert_from_preference
 from config_utils import get_features
 import jwt_tool
@@ -181,6 +184,207 @@ class _Outbox:
             await self.ready.wait()
 
 
+class _EdgeClientProxy:
+    """Virtual websocket adapter backed by a multiplexed EdgeBridge TCP stream."""
+
+    _is_edge_proxy = True
+
+    def __init__(self, session, cid: str, ip: str, headers: dict):
+        self.session = session
+        self.cid = cid
+        self.remote_address = (ip or "127.0.0.1", 0)
+        self.request = SimpleNamespace(headers=dict(headers or {}))
+        self._inbound = asyncio.Queue()
+        self._remote_closed = False
+        self._closed = False
+        self.closed = False
+
+    def push_inbound(self, payload: str) -> None:
+        if not self._closed:
+            self._inbound.put_nowait(payload)
+
+    def push_eof(self) -> None:
+        self._remote_closed = True
+        self._closed = True
+        self.closed = True
+        self._inbound.put_nowait(None)
+
+    async def recv(self):
+        item = await self._inbound.get()
+        if item is None:
+            raise websockets.exceptions.ConnectionClosedOK(None, None)
+        return item
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        item = await self._inbound.get()
+        if item is None:
+            raise StopAsyncIteration
+        return item
+
+    async def send(self, data, text=True):
+        if self._closed:
+            return
+        payload = data.decode("utf-8", errors="backslashreplace") if isinstance(data, bytes) else str(data)
+        self.session.enqueue_send(self.cid, payload)
+
+    async def close(self, code: int = 1000, reason: str = ""):
+        already = self._closed
+        self._closed = True
+        self.closed = True
+        if not self._remote_closed and not already:
+            self.session.enqueue_close(self.cid, int(code), str(reason or ""))
+        self._inbound.put_nowait(None)
+
+
+class _EdgeBridgeSession:
+    """One persistent multiplexed TCP session from a Node/edge worker to Core."""
+
+    MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+    def __init__(self, ic, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self.ic = ic
+        self.reader = reader
+        self.writer = writer
+        self.clients = {}
+        self._tx_queue = deque()
+        self._tx_event = asyncio.Event()
+        self._closed = False
+        self._tasks = set()
+
+    def _enqueue_raw(self, payload_bytes: bytes) -> None:
+        if self._closed or self.writer.is_closing():
+            return
+        self._tx_queue.append(struct.pack("!I", len(payload_bytes)) + payload_bytes)
+        self._tx_event.set()
+
+    def enqueue_json(self, obj: dict) -> None:
+        raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8", errors="backslashreplace"
+        )
+        self._enqueue_raw(raw)
+
+    def enqueue_send(self, cid: str, payload: str) -> None:
+        self.enqueue_json({"op": "send", "cid": cid, "payload": payload})
+
+    def enqueue_batch(self, cids: list, payload: str) -> None:
+        if not cids:
+            return
+        if len(cids) == 1:
+            self.enqueue_json({"op": "send", "cid": cids[0], "payload": payload})
+        else:
+            self.enqueue_json({"op": "fanout", "cids": cids, "payload": payload})
+
+    def enqueue_close(self, cid: str, code: int = 1000, reason: str = "") -> None:
+        self.enqueue_json({"op": "close_cid", "cid": cid, "code": int(code), "reason": reason})
+
+    async def _writer_loop(self):
+        try:
+            while not self._closed:
+                while self._tx_queue:
+                    chunks = []
+                    total = 0
+                    while self._tx_queue and total < 262144:
+                        chunk = self._tx_queue.popleft()
+                        chunks.append(chunk)
+                        total += len(chunk)
+                    self.writer.write(b"".join(chunks))
+                    if self.writer.transport and self.writer.transport.get_write_buffer_size() >= 262144:
+                        await self.writer.drain()
+                self._tx_event.clear()
+                if not self._tx_queue and not self._closed:
+                    await self._tx_event.wait()
+        except (asyncio.CancelledError, ConnectionError, OSError):
+            pass
+        finally:
+            self._close_all_proxies()
+
+    def _close_all_proxies(self):
+        self._closed = True
+        self._tx_event.set()
+        for proxy in list(self.clients.values()):
+            proxy.push_eof()
+        self.clients.clear()
+        for t in list(self._tasks):
+            if not t.done():
+                t.cancel()
+
+    async def _read_frame(self):
+        hdr = await self.reader.readexactly(4)
+        length = struct.unpack("!I", hdr)[0]
+        if length <= 0 or length > self.MAX_FRAME_BYTES:
+            raise ValueError("Invalid EdgeBridge frame length")
+        body = await self.reader.readexactly(length)
+        return json.loads(body.decode("utf-8"))
+
+    async def serve(self):
+        writer_task = asyncio.create_task(self._writer_loop())
+        try:
+            hello = await asyncio.wait_for(self._read_frame(), timeout=5.0)
+            if not isinstance(hello, dict) or hello.get("op") != "hello":
+                return
+            expected_secret = self.ic.edge_bridge_secret
+            provided_secret = str(hello.get("secret") or "")
+            if expected_secret and not hmac.compare_digest(provided_secret, expected_secret):
+                self.enqueue_json({"op": "error", "error": "unauthorized"})
+                await asyncio.sleep(0.05)
+                return
+            self.enqueue_json({"op": "hello_ok"})
+
+            while not self._closed:
+                msg = await self._read_frame()
+                if not isinstance(msg, dict):
+                    continue
+                op = msg.get("op")
+                cid = msg.get("cid")
+                if not isinstance(cid, str) or not cid:
+                    continue
+                if op == "open":
+                    if cid in self.clients:
+                        continue
+                    proxy = _EdgeClientProxy(
+                        self,
+                        cid,
+                        msg.get("ip", "127.0.0.1"),
+                        msg.get("headers") or {},
+                    )
+                    self.clients[cid] = proxy
+                    task = asyncio.create_task(self._run_proxy(cid, proxy))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
+                elif op == "recv":
+                    proxy = self.clients.get(cid)
+                    if proxy is not None:
+                        proxy.push_inbound(str(msg.get("payload") or ""))
+                elif op == "close":
+                    proxy = self.clients.pop(cid, None)
+                    if proxy is not None:
+                        proxy.push_eof()
+        except (EOFError, asyncio.IncompleteReadError, ConnectionError,
+                asyncio.TimeoutError, OSError, ValueError, json.JSONDecodeError):
+            pass
+        finally:
+            self._close_all_proxies()
+            writer_task.cancel()
+            await asyncio.gather(writer_task, return_exceptions=True)
+            try:
+                self.writer.close()
+            except Exception:
+                pass
+
+    async def _run_proxy(self, cid: str, proxy: _EdgeClientProxy):
+        try:
+            await self.ic.handler(proxy)
+        finally:
+            self.clients.pop(cid, None)
+            if not proxy._remote_closed and not proxy._closed:
+                proxy._closed = True
+                proxy.closed = True
+                self.enqueue_close(cid, 1000, "")
+
+
 class InstantConnect():
     # 单个连接队列上限
     SEND_QUEUE_LIMIT = 256
@@ -212,7 +416,10 @@ class InstantConnect():
         self.external_issuers = []
         self._load_config()
         self.aes_key = dict()
+        self._aes_algos = dict()
         self.plain_sockets = set()
+        self._edge_bridge_server = None
+        self._edge_sessions = set()
         self.pri_key = crypto.load_pri("res/{}/secret/pri.pem".format(port_api))
         self.loop = None
         self._ws_lock = threading.Lock()
@@ -653,6 +860,10 @@ class InstantConnect():
         self.ws_auth_anon_fail_rate_limit = _nonneg_int("ws_auth_anon_fail_rate_limit", 30)
         self.ws_msg_rate_limit = _nonneg_int("ws_msg_rate_limit", 10)
         self.ws_hotpath_merged = bool(cfg.get("ws_hotpath_merged", True))
+        self.ws_permessage_deflate = bool(cfg.get("ws_permessage_deflate", False))
+        self.edge_bridge_port = _nonneg_int("edge_bridge_port", 0)
+        eb_secret = cfg.get("edge_bridge_secret", "")
+        self.edge_bridge_secret = eb_secret.strip() if isinstance(eb_secret, str) else ""
 
     async def _close_plain_sockets(self, sockets):
         for ws in sockets:
@@ -675,7 +886,10 @@ class InstantConnect():
         self._load_config(cfg)
         if self.transport_encryption_mode == "required":
             with self._clients_lock:
-                plain_list = list(self.plain_sockets)
+                plain_list = [
+                    ws for ws in self.plain_sockets
+                    if not isinstance(ws, _EdgeClientProxy)
+                ]
                 for ws in plain_list:
                     outbox = self.send_queue.get(ws)
                     if outbox is not None:
@@ -694,10 +908,24 @@ class InstantConnect():
         return self._encrypt_frame(frame, websocket).decode("ascii")
 
     def _encrypt_frame(self, frame, websocket):
-        iv, content = crypto.aes_encrypt(frame, self.aes_key[websocket])
+        algo = self._aes_algos.get(websocket)
+        if algo is not None:
+            iv, content = crypto.aes_encrypt_with_algo(algo, frame)
+        else:
+            iv, content = crypto.aes_encrypt(frame, self.aes_key[websocket])
         # Both values are base64 and need no further JSON escaping.
         return b"".join((b'{"iv":"', base64.b64encode(iv), b'","content":"',
                          base64.b64encode(content), b'"}'))
+
+    def _decrypt_ws_payload(self, message: dict, websocket) -> dict:
+        iv = base64.b64decode(message["iv"])
+        content = base64.b64decode(message["content"])
+        algo = self._aes_algos.get(websocket)
+        if algo is not None:
+            raw = crypto.aes_decrypt_with_algo(algo, iv, content)
+        else:
+            raw = crypto.aes_decrypt(iv, content, self.aes_key[websocket])
+        return json.loads(raw)
 
     def _group_recipients(self, gid, uid):
         members = self.group_cursor.get_member_uids_for_sender(gid, uid)
@@ -730,6 +958,7 @@ class InstantConnect():
             if outbox is not None:
                 outbox.stop()
             self.aes_key.pop(websocket, None)
+            self._aes_algos.pop(websocket, None)
             self.plain_sockets.discard(websocket)
         # 最后一个连接掉线时启动下线宽限（不在此加锁块内，避免与 filter_online 死锁）
         if last_uid is not None:
@@ -765,20 +994,38 @@ class InstantConnect():
         if self.loop is None:
             return
         wake, close = [], []
+        edge_batches = []
         try:
             for outboxes, message in groups:
                 if not outboxes:
                     continue
                 frame = _encode_frame(message)
+                frame_str = None
+                by_session = None
                 for outbox in outboxes:
+                    ws = outbox.websocket
+                    if isinstance(ws, _EdgeClientProxy):
+                        with outbox.lock:
+                            if outbox.closed or ws._closed:
+                                continue
+                        if by_session is None:
+                            by_session = {}
+                            frame_str = frame.decode("utf-8")
+                        by_session.setdefault(ws.session, []).append(ws.cid)
+                        continue
                     action = outbox.put(frame)
                     if action == "wake":
                         wake.append(outbox)
                     elif action == "close":
                         close.append(outbox)
+                if by_session:
+                    for session, cids in by_session.items():
+                        edge_batches.append((session, cids, frame_str))
         finally:
             if wake or close:
                 self.loop.call_soon_threadsafe(self._wake_senders, wake, close)
+            for session, cids, frame_str in edge_batches:
+                self.loop.call_soon_threadsafe(session.enqueue_batch, cids, frame_str)
 
     def _queue_message(self, websocket, message):
         with self._clients_lock:
@@ -1760,43 +2007,51 @@ class InstantConnect():
             self.clients_belonged[websocket] = -1
         client_ip = self._resolve_client_ip(websocket)
         rate_rejected = False
+        is_edge_proxy = isinstance(websocket, _EdgeClientProxy)
         try:
             if not self._check_ws_auth_rate(client_ip):
                 rate_rejected = True
                 raise ValueError("登录请求过于频繁")
-            message = await asyncio.wait_for(websocket.recv(), timeout=5.0)
-            message = json.loads(message)
-            msg_type = message.get("type") if isinstance(message, dict) else None
-            if msg_type == "REQ.PLAIN_TRANSPORT":
-                cfg_snapshot = {
-                    "transport_encryption_mode": self.transport_encryption_mode,
-                    "trusted_proxy_cidrs": self.trusted_proxy_cidrs,
-                    "plaintext_shared_secret": self.plaintext_shared_secret,
-                }
-                peer_ip = self._peer_ip_of(getattr(websocket, "remote_address", None))
-                headers = self._ws_headers(websocket)
-                if not is_plaintext_allowed(
-                    peer_ip,
-                    headers,
-                    cfg_snapshot,
-                    trusted_networks=self._trusted_proxy_networks,
-                ):
-                    self._inc_metric("plain_rejected")
-                    raise ValueError("Plaintext transport rejected")
+            if is_edge_proxy:
+                # Edge gateway already terminated client RSA-OAEP + AES-CBC transport.
                 with self._clients_lock:
                     self.plain_sockets.add(websocket)
-                self._inc_metric("plain_connections")
-            elif msg_type == "REQ.UPDATE_AES_KEY":
-                wrapped_key = base64.b64decode(message["aes_key"])
-                if len(wrapped_key) != (self.pri_key.key_size + 7) // 8:
-                    raise ValueError("RSA key envelope has the wrong length")
-                aes_key = await self._auth_work(crypto.decrypt, self.pri_key, wrapped_key)
-                if len(aes_key) not in (16, 24, 32):
-                    raise ValueError("Invalid AES key length")
-                self.aes_key[websocket] = aes_key
                 self._inc_metric("encrypted_connections")
             else:
-                raise ValueError("{} 而非 REQ.UPDATE_AES_KEY".format(msg_type))
+                message = await asyncio.wait_for(websocket.recv(), timeout=5.0)
+                message = json.loads(message)
+                msg_type = message.get("type") if isinstance(message, dict) else None
+                if msg_type == "REQ.PLAIN_TRANSPORT":
+                    cfg_snapshot = {
+                        "transport_encryption_mode": self.transport_encryption_mode,
+                        "trusted_proxy_cidrs": self.trusted_proxy_cidrs,
+                        "plaintext_shared_secret": self.plaintext_shared_secret,
+                    }
+                    peer_ip = self._peer_ip_of(getattr(websocket, "remote_address", None))
+                    headers = self._ws_headers(websocket)
+                    if not is_plaintext_allowed(
+                        peer_ip,
+                        headers,
+                        cfg_snapshot,
+                        trusted_networks=self._trusted_proxy_networks,
+                    ):
+                        self._inc_metric("plain_rejected")
+                        raise ValueError("Plaintext transport rejected")
+                    with self._clients_lock:
+                        self.plain_sockets.add(websocket)
+                    self._inc_metric("plain_connections")
+                elif msg_type == "REQ.UPDATE_AES_KEY":
+                    wrapped_key = base64.b64decode(message["aes_key"])
+                    if len(wrapped_key) != (self.pri_key.key_size + 7) // 8:
+                        raise ValueError("RSA key envelope has the wrong length")
+                    aes_key = await self._auth_work(crypto.decrypt, self.pri_key, wrapped_key)
+                    if len(aes_key) not in (16, 24, 32):
+                        raise ValueError("Invalid AES key length")
+                    self.aes_key[websocket] = aes_key
+                    self._aes_algos[websocket] = crypto.make_aes_algorithm(aes_key)
+                    self._inc_metric("encrypted_connections")
+                else:
+                    raise ValueError("{} 而非 REQ.UPDATE_AES_KEY".format(msg_type))
 
         except asyncio.CancelledError:
             self._cleanup_client(websocket)
@@ -1816,13 +2071,7 @@ class InstantConnect():
             raw = await asyncio.wait_for(websocket.recv(), timeout=5.0)
             message = json.loads(raw)
             if not is_plain:
-                message = json.loads(
-                    crypto.aes_decrypt(
-                        base64.b64decode(message["iv"]),
-                        base64.b64decode(message["content"]),
-                        self.aes_key[websocket],
-                    )
-                )
+                message = self._decrypt_ws_payload(message, websocket)
             if not isinstance(message, dict) or message.get("type") != "AUTH.LOGIN":
                 raise ValueError(
                     "{} 而非 AUTH.LOGIN".format(
@@ -1876,13 +2125,7 @@ class InstantConnect():
                 self._touch_client_activity(websocket)
                 message = json.loads(message)
                 if not is_plain:
-                    message = json.loads(
-                        crypto.aes_decrypt(
-                            base64.b64decode(message["iv"]),
-                            base64.b64decode(message["content"]),
-                            self.aes_key[websocket],
-                        )
-                    )
+                    message = self._decrypt_ws_payload(message, websocket)
                 if not isinstance(message, dict) or not isinstance(message.get("type"), str):
                     continue
                 sender_uid = self.clients_belonged[websocket]
@@ -2429,12 +2672,44 @@ class InstantConnect():
         await asyncio.sleep(max(0, expires_at - time.time()))
         await websocket.close(code=1008, reason="Token expired")
 
+    async def _handle_edge_bridge_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        session = _EdgeBridgeSession(self, reader, writer)
+        self._edge_sessions.add(session)
+        try:
+            await session.serve()
+        finally:
+            self._edge_sessions.discard(session)
+
+    async def start_edge_bridge(self, port: int = None, host: str = "127.0.0.1"):
+        if self.loop is None:
+            self.loop = asyncio.get_running_loop()
+        bind_port = self.edge_bridge_port if port is None else int(port)
+        server = await asyncio.start_server(
+            self._handle_edge_bridge_client,
+            host,
+            bind_port,
+            limit=16 * 1024 * 1024,
+        )
+        self._edge_bridge_server = server
+        return server
+
     async def main(self):
         print("[INFO] 已严肃启动 TCP 服务器")
         self.loop = asyncio.get_running_loop()
         websocket_logger = logging.getLogger("touchfish.websocket")
         websocket_logger.addFilter(_InvalidHandshakeFilter())
-        async with websockets.serve(
-            self.handler, "0.0.0.0", self.port_tcp, logger=websocket_logger
-        ):
-            await asyncio.Future() 
+        bridge_server = None
+        if self.edge_bridge_port > 0:
+            bridge_server = await self.start_edge_bridge(self.edge_bridge_port)
+            print("[INFO] EdgeBridge 已监听 127.0.0.1:{}".format(self.edge_bridge_port))
+        compression = "deflate" if self.ws_permessage_deflate else None
+        try:
+            async with websockets.serve(
+                self.handler, "0.0.0.0", self.port_tcp,
+                logger=websocket_logger, compression=compression,
+            ):
+                await asyncio.Future()
+        finally:
+            if bridge_server is not None:
+                bridge_server.close()
+                await bridge_server.wait_closed() 

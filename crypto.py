@@ -162,6 +162,38 @@ def sha256(data : str | bytes) -> str:
 
     return sha256_hash.hexdigest()
 
+def make_aes_algorithm(key : bytes):
+    """Pre-build a reusable AES key schedule algorithm object."""
+    return algorithms.AES(key)
+
+def aes_encrypt_with_algo(aes_algo, plain : str | bytes):
+    if isinstance(plain, str):
+        plain = plain.encode("utf-8")
+    iv = os.urandom(16)
+    cipher = Cipher(
+        aes_algo,
+        modes.CBC(iv),
+        backend=default_backend(),
+    )
+    padder = sym_padding.PKCS7(128).padder()
+    padded_data = padder.update(plain) + padder.finalize()
+    encryptor = cipher.encryptor()
+    ciphertext = encryptor.update(padded_data) + encryptor.finalize()
+    return iv, ciphertext
+
+def aes_decrypt_with_algo(aes_algo, iv : bytes, ciphertext : str | bytes) -> bytes:
+    if isinstance(ciphertext, str):
+        ciphertext = bytes(ciphertext, encoding="utf-8")
+    cipher = Cipher(
+        aes_algo,
+        modes.CBC(iv),
+        backend=default_backend(),
+    )
+    decryptor = cipher.decryptor()
+    padded_plain = decryptor.update(ciphertext) + decryptor.finalize()
+    unpadder = sym_padding.PKCS7(128).unpadder()
+    return unpadder.update(padded_plain) + unpadder.finalize()
+
 def aes_encrypt(plain : str | bytes, key : bytes) -> bytes:
     if isinstance(plain, str):
         plain = bytes(plain, encoding="utf-8")

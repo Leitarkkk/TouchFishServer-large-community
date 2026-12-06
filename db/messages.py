@@ -1,12 +1,44 @@
-from db.dialect import MySQLDialect, PostgreSQLDialect
+import collections
+from db.dialect import MySQLDialect, PostgreSQLDialect, SQLiteDialect
 from db.tool import Db
 from hot_cache import HotCache, default_ttl_for_dialect
 import json
+import threading
 import time
 
 
 class FileReferenceUnavailable(Exception):
     """The backing file disappeared before its message could be stored."""
+
+
+class _MessageWriteRequest:
+    __slots__ = (
+        "sender_uid", "receiver_uid", "content", "content_type", "file_hash",
+        "quote", "group_id", "client_mid", "file_name", "forwarded", "duration",
+        "mentioned_uids", "add_file_reference", "remove_file_reference",
+        "event", "result", "error",
+    )
+
+    def __init__(self, sender_uid, receiver_uid, content, content_type, file_hash,
+                 quote, group_id, client_mid, file_name, forwarded, duration,
+                 mentioned_uids, add_file_reference, remove_file_reference):
+        self.sender_uid = sender_uid
+        self.receiver_uid = receiver_uid
+        self.content = content
+        self.content_type = content_type
+        self.file_hash = file_hash
+        self.quote = quote
+        self.group_id = group_id
+        self.client_mid = client_mid
+        self.file_name = file_name
+        self.forwarded = forwarded
+        self.duration = duration
+        self.mentioned_uids = mentioned_uids
+        self.add_file_reference = add_file_reference
+        self.remove_file_reference = remove_file_reference
+        self.event = threading.Event()
+        self.result = None
+        self.error = None
 
 
 class MessagesDb(Db):
@@ -22,6 +54,10 @@ class MessagesDb(Db):
         self._pref_map_cache = HotCache(max_entries=50000, ttl_seconds=ttl)
         self._implicit_watermark = self._watermark_upsert(genuine=False)
         self._explicit_watermark = self._watermark_upsert(genuine=True)
+        self._gc_lock = threading.Lock()
+        self._gc_queue = collections.deque()
+        self._gc_active = False
+        self._use_group_commit = isinstance(self.dialect, SQLiteDialect)
         self._create_table()
         self._migrate()
         self._create_indexes()
@@ -212,6 +248,10 @@ class MessagesDb(Db):
                ON messages(room_key, room_seq)""",
             """CREATE INDEX IF NOT EXISTS idx_messages_room_mid
                ON messages(room_key, mid DESC)""",
+            """CREATE INDEX IF NOT EXISTS idx_messages_room_content_mid
+               ON messages(room_key, content_type, mid DESC)""",
+            """CREATE INDEX IF NOT EXISTS idx_messages_unread_cover
+               ON messages(room_key, room_seq, deleted, content_type, sender_uid)""",
             """CREATE INDEX IF NOT EXISTS idx_messages_file_hash
                ON messages(file_hash)""",
             """CREATE INDEX IF NOT EXISTS idx_group_pinned_group
@@ -226,58 +266,83 @@ class MessagesDb(Db):
             except Exception:
                 pass
 
-    def add_message(self, sender_uid: int, receiver_uid: int, content: str,
-                     content_type: str = 'plain', file_hash: str = None,
-                      quote: int = -1, group_id: int = None,
-                       client_mid: str = None, file_name: str = None,
-                        forwarded: int = -1, duration: int = None,
-                     mentioned_uids=(), add_file_reference=None,
-                     remove_file_reference=None) -> dict:
+    _INSERT_MESSAGE_SQL = (
+        """INSERT INTO messages
+           (client_mid, sender_uid, receiver_uid, group_id, content, content_type,
+             file_hash, send_time, quote, file_name, forwarded, duration, room_key, room_seq)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    )
+
+    def _build_message_result(self, req: _MessageWriteRequest, mid: int,
+                              room_seq: int, send_time: float,
+                              duplicate: bool) -> dict:
+        if duplicate:
+            return {"mid": mid, "duplicate": True}
+        return {
+            "mid": mid,
+            "client_mid": req.client_mid,
+            "sender_uid": req.sender_uid,
+            "receiver_uid": req.receiver_uid,
+            "group_id": req.group_id,
+            "content": req.content,
+            "content_type": req.content_type,
+            "file_hash": req.file_hash,
+            "send_time": send_time,
+            "quote": req.quote,
+            "deleted": 0,
+            "deleted_at": None,
+            "deleted_by": None,
+            "file_name": req.file_name,
+            "forwarded": req.forwarded,
+            "duration": req.duration,
+            "room_key": self.room_key_of(req.sender_uid, req.receiver_uid, req.group_id),
+            "room_seq": room_seq,
+        }
+
+    def _execute_single_request(self, req: _MessageWriteRequest) -> dict:
         send_time = None
-        mentioned_uids = {int(uid) for uid in mentioned_uids}
         _IntegrityError = self.dialect.IntegrityError
         with self.lock:
             def operation():
                 nonlocal send_time
                 send_time = time.time()
-                room_key = self.room_key_of(sender_uid, receiver_uid, group_id)
+                room_key = self.room_key_of(req.sender_uid, req.receiver_uid, req.group_id)
                 reference_added = False
+                mid = None
                 try:
                     room_seq = self._allocate_room_sequences_locked(room_key)
                     mid = self._insert_message_locked(
-                        """INSERT INTO messages
-                           (client_mid, sender_uid, receiver_uid, group_id, content, content_type,
-                             file_hash, send_time, quote, file_name, forwarded, duration, room_key, room_seq)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (client_mid, sender_uid, receiver_uid, group_id, content, content_type,
-                          file_hash, send_time, quote, file_name, forwarded, duration, room_key, room_seq),
+                        self._INSERT_MESSAGE_SQL,
+                        (req.client_mid, req.sender_uid, req.receiver_uid, req.group_id,
+                         req.content, req.content_type, req.file_hash, send_time, req.quote,
+                         req.file_name, req.forwarded, req.duration, room_key, room_seq),
                     )
-                    if mentioned_uids:
+                    if req.mentioned_uids:
                         self.cursor.executemany(
                             "INSERT INTO message_mentions (mid, uid) VALUES (?, ?)",
-                            [(mid, uid) for uid in mentioned_uids],
+                            [(mid, uid) for uid in req.mentioned_uids],
                         )
                     # 发送即已读
                     self._advance_read_watermark_locked(
-                        sender_uid, room_key, room_seq, mid, genuine=False)
+                        req.sender_uid, room_key, room_seq, mid, genuine=False)
                     # Attach the file before exposing the message in history or acknowledging it.
-                    if add_file_reference is not None:
-                        if not add_file_reference(file_hash, "message", mid, sender_uid):
-                            raise FileReferenceUnavailable(file_hash)
+                    if req.add_file_reference is not None:
+                        if not req.add_file_reference(req.file_hash, "message", mid, req.sender_uid):
+                            raise FileReferenceUnavailable(req.file_hash)
                         reference_added = True
                     self.conn.commit()
                     return mid, room_seq, False
                 except _IntegrityError:
                     self.conn.rollback()
-                    if reference_added and remove_file_reference is not None:
+                    if reference_added and req.remove_file_reference is not None and mid is not None:
                         try:
-                            remove_file_reference(file_hash, "message", mid)
+                            req.remove_file_reference(req.file_hash, "message", mid)
                         except Exception:
                             pass
-                    if client_mid is not None:
+                    if req.client_mid is not None:
                         self.cursor.execute(
                             "SELECT mid FROM messages WHERE sender_uid = ? AND client_mid = ?",
-                            (sender_uid, client_mid),
+                            (req.sender_uid, req.client_mid),
                         )
                         existing = self.cursor.fetchone()
                         self.conn.commit()
@@ -286,37 +351,259 @@ class MessagesDb(Db):
                     raise
                 except Exception:
                     self.conn.rollback()
-                    if reference_added and remove_file_reference is not None:
+                    if reference_added and req.remove_file_reference is not None and mid is not None:
                         try:
-                            remove_file_reference(file_hash, "message", mid)
+                            req.remove_file_reference(req.file_hash, "message", mid)
                         except Exception:
                             pass
                     raise
 
             mid, room_seq, duplicate = self._execute_with_retry(operation)
+        return self._build_message_result(req, mid, room_seq, send_time, duplicate)
 
-        if duplicate:
-            return {"mid": mid, "duplicate": True}
-        return {
-            "mid": mid,
-            "client_mid": client_mid,
-            "sender_uid": sender_uid,
-            "receiver_uid": receiver_uid,
-            "group_id": group_id,
-            "content": content,
-            "content_type": content_type,
-            "file_hash": file_hash,
-            "send_time": send_time,
-            "quote": quote,
-            "deleted": 0,
-            "deleted_at": None,
-            "deleted_by": None,
-            "file_name": file_name,
-            "forwarded": forwarded,
-            "duration": duration,
-            "room_key": self.room_key_of(sender_uid, receiver_uid, group_id),
-            "room_seq": room_seq,
-        }
+    def _flush_batch_requests(self, batch: list) -> None:
+        """Group-commit a batch of queued message writes in a single SQLite transaction."""
+        _IntegrityError = self.dialect.IntegrityError
+        error_types = self.dialect.retryable_error_types or (self.dialect.DatabaseError,)
+        added_refs = []
+        outcomes = [None] * len(batch)
+        batch_now = time.time()
+
+        try:
+            with self.lock:
+                # Begin transaction once for the whole batch.
+                room_counts = {}
+                prepared = []  # (idx, req, room_key)
+                seen_client_mids = {}
+
+                for idx, req in enumerate(batch):
+                    rk = self.room_key_of(req.sender_uid, req.receiver_uid, req.group_id)
+                    if req.client_mid is not None:
+                        ckey = (req.sender_uid, req.client_mid)
+                        if ckey in seen_client_mids:
+                            prepared.append((idx, req, rk, ("dup_pending", ckey)))
+                            continue
+                        row = self.cursor.execute(
+                            "SELECT mid FROM messages WHERE sender_uid = ? AND client_mid = ?",
+                            (req.sender_uid, req.client_mid),
+                        ).fetchone()
+                        if row:
+                            outcomes[idx] = ("ok", {"mid": row[0], "duplicate": True})
+                            continue
+                        seen_client_mids[ckey] = idx
+                    room_counts[rk] = room_counts.get(rk, 0) + 1
+                    prepared.append((idx, req, rk, None))
+
+                room_next_seq = {
+                    rk: self._allocate_room_sequences_locked(rk, count)
+                    for rk, count in room_counts.items()
+                }
+                watermarks = {}
+
+                for idx, req, rk, tag in prepared:
+                    if tag is not None and tag[0] == "dup_pending":
+                        # First occurrence in batch hasn't committed yet; look it up below if it succeeds.
+                        continue
+                    sp = f"sp_gc_{idx}"
+                    seq = room_next_seq[rk]
+                    room_next_seq[rk] = seq + 1
+                    mid = None
+                    ref_added = False
+                    self.cursor.execute(f"SAVEPOINT {sp}")
+                    try:
+                        mid = self._insert_message_locked(
+                            self._INSERT_MESSAGE_SQL,
+                            (req.client_mid, req.sender_uid, req.receiver_uid, req.group_id,
+                             req.content, req.content_type, req.file_hash, batch_now, req.quote,
+                             req.file_name, req.forwarded, req.duration, rk, seq),
+                        )
+                        if req.mentioned_uids:
+                            self.cursor.executemany(
+                                "INSERT INTO message_mentions (mid, uid) VALUES (?, ?)",
+                                [(mid, uid) for uid in req.mentioned_uids],
+                            )
+                        if req.add_file_reference is not None:
+                            if not req.add_file_reference(req.file_hash, "message", mid, req.sender_uid):
+                                raise FileReferenceUnavailable(req.file_hash)
+                            ref_added = True
+                            added_refs.append((req, mid))
+                        self.cursor.execute(f"RELEASE SAVEPOINT {sp}")
+                        wkey = (req.sender_uid, rk)
+                        if seq > watermarks.get(wkey, 0):
+                            watermarks[wkey] = seq
+                        outcomes[idx] = ("ok", self._build_message_result(req, mid, seq, batch_now, False))
+                    except _IntegrityError as exc:
+                        self.cursor.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        self.cursor.execute(f"RELEASE SAVEPOINT {sp}")
+                        if ref_added:
+                            added_refs.pop()
+                            if req.remove_file_reference is not None and mid is not None:
+                                try:
+                                    req.remove_file_reference(req.file_hash, "message", mid)
+                                except Exception:
+                                    pass
+                        handled = False
+                        if req.client_mid is not None:
+                            existing = self.cursor.execute(
+                                "SELECT mid FROM messages WHERE sender_uid = ? AND client_mid = ?",
+                                (req.sender_uid, req.client_mid),
+                            ).fetchone()
+                            if existing:
+                                outcomes[idx] = ("ok", {"mid": existing[0], "duplicate": True})
+                                handled = True
+                        if not handled:
+                            outcomes[idx] = ("err", exc)
+                    except Exception as exc:
+                        if isinstance(exc, error_types) and self._is_retryable(exc):
+                            raise
+                        self.cursor.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        self.cursor.execute(f"RELEASE SAVEPOINT {sp}")
+                        if ref_added:
+                            added_refs.pop()
+                            if req.remove_file_reference is not None and mid is not None:
+                                try:
+                                    req.remove_file_reference(req.file_hash, "message", mid)
+                                except Exception:
+                                    pass
+                        outcomes[idx] = ("err", exc)
+
+                # Resolve any in-batch duplicate client_mid references now that primaries inserted.
+                for idx, req, rk, tag in prepared:
+                    if tag is not None and tag[0] == "dup_pending":
+                        first_idx = seen_client_mids[tag[1]]
+                        first_out = outcomes[first_idx]
+                        if first_out and first_out[0] == "ok":
+                            outcomes[idx] = ("ok", {"mid": first_out[1]["mid"], "duplicate": True})
+                        else:
+                            # Fallback to single execution after commit if first failed.
+                            outcomes[idx] = None
+
+                if watermarks:
+                    wm_rows = [
+                        (uid, rk, seq, 0, batch_now)
+                        for (uid, rk), seq in watermarks.items()
+                        if seq and seq > 0
+                    ]
+                    if wm_rows:
+                        self.cursor.executemany(self._implicit_watermark, wm_rows)
+
+                self.conn.commit()
+        except Exception as batch_exc:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            for req, mid in added_refs:
+                if req.remove_file_reference is not None:
+                    try:
+                        req.remove_file_reference(req.file_hash, "message", mid)
+                    except Exception:
+                        pass
+            if isinstance(batch_exc, error_types) and self._is_retryable(batch_exc):
+                # Retry remaining items one by one via full retry path.
+                for idx, req in enumerate(batch):
+                    try:
+                        res = self._execute_single_request(req)
+                        outcomes[idx] = ("ok", res)
+                    except Exception as exc:
+                        outcomes[idx] = ("err", exc)
+            else:
+                for idx, req in enumerate(batch):
+                    if outcomes[idx] is None:
+                        outcomes[idx] = ("err", batch_exc)
+
+        # Fallback for any unresolved in-batch duplicate when primary errored.
+        for idx, req in enumerate(batch):
+            if outcomes[idx] is None:
+                try:
+                    outcomes[idx] = ("ok", self._execute_single_request(req))
+                except Exception as exc:
+                    outcomes[idx] = ("err", exc)
+
+        for req, outcome in zip(batch, outcomes):
+            kind, val = outcome
+            if kind == "ok":
+                req.result = val
+            else:
+                req.error = val
+            req.event.set()
+
+    def flush(self) -> None:
+        """Ensure any queued group-commit writes have completed."""
+        while True:
+            with self._gc_lock:
+                if not self._gc_active and not self._gc_queue:
+                    return
+            time.sleep(0.001)
+
+    def close_all(self):
+        try:
+            self.flush()
+        except Exception:
+            pass
+        super().close_all()
+
+    def add_message(self, sender_uid: int, receiver_uid: int, content: str,
+                     content_type: str = 'plain', file_hash: str = None,
+                      quote: int = -1, group_id: int = None,
+                       client_mid: str = None, file_name: str = None,
+                        forwarded: int = -1, duration: int = None,
+                     mentioned_uids=(), add_file_reference=None,
+                     remove_file_reference=None) -> dict:
+        mentioned_uids = {int(uid) for uid in mentioned_uids}
+        req = _MessageWriteRequest(
+            sender_uid, receiver_uid, content, content_type, file_hash,
+            quote, group_id, client_mid, file_name, forwarded, duration,
+            mentioned_uids, add_file_reference, remove_file_reference,
+        )
+        if not self._use_group_commit:
+            return self._execute_single_request(req)
+
+        with self._gc_lock:
+            self._gc_queue.append(req)
+            is_leader = not self._gc_active
+            if is_leader:
+                self._gc_active = True
+
+        if not is_leader:
+            req.event.wait()
+            if req.error is not None:
+                raise req.error
+            return req.result
+
+        clean_exit = False
+        try:
+            while True:
+                batch = []
+                with self._gc_lock:
+                    while self._gc_queue and len(batch) < 64:
+                        batch.append(self._gc_queue.popleft())
+                    if not batch:
+                        self._gc_active = False
+                        clean_exit = True
+                        break
+                if len(batch) == 1:
+                    single = batch[0]
+                    try:
+                        single.result = self._execute_single_request(single)
+                    except Exception as exc:
+                        single.error = exc
+                    single.event.set()
+                else:
+                    self._flush_batch_requests(batch)
+        finally:
+            if not clean_exit:
+                with self._gc_lock:
+                    remaining = list(self._gc_queue)
+                    self._gc_queue.clear()
+                    self._gc_active = False
+                for rem in remaining:
+                    rem.error = RuntimeError("group commit leader exited unexpectedly")
+                    rem.event.set()
+
+        if req.error is not None:
+            raise req.error
+        return req.result
 
     @staticmethod
     def _direct_room_row(room_key):

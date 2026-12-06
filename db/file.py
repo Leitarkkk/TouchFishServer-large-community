@@ -1,4 +1,5 @@
 from db.tool import Db
+from hot_cache import HotCache, default_ttl_for_dialect
 import json
 import time
 import os
@@ -7,6 +8,17 @@ class FileDb(Db):
     def __init__(self, path : str, port_api : int, dialect=None):
         super().__init__(path, port_api, -1, dialect=dialect)
         self.port_api = port_api
+        ttl = default_ttl_for_dialect(self.dialect, external_enabled=True)
+        self._meta_cache = HotCache(max_entries=50000, ttl_seconds=ttl)
+
+    def configure_hot_cache(self, ttl_seconds: float) -> None:
+        self._meta_cache.configure(ttl_seconds=ttl_seconds)
+
+    def hot_cache_stats(self) -> dict:
+        return {"file_metadata": self._meta_cache.stats()}
+
+    def _invalidate_file_cache(self, hashes: str) -> None:
+        self._meta_cache.invalidate_predicate(lambda k: k[0] == hashes)
 
     def create_file_db(self):
         columns = [row[1] for row in self.query("PRAGMA table_info(file)")]
@@ -178,7 +190,9 @@ class FileDb(Db):
                 self.conn.commit()
                 return not file_exists, already_owned
 
-            return self._execute_with_retry(operation)
+            res = self._execute_with_retry(operation)
+            self._invalidate_file_cache(hashes)
+            return res
 
     def add_reference(self, hashes: str, source_type: str, source_id: str, referrer_uid=None):
         """添加引用（引用避免被回收）"""
@@ -318,7 +332,9 @@ class FileDb(Db):
                 self.cursor.execute("DELETE FROM file_lifecycle WHERE hash = ?", (hashes,))
                 self.cursor.execute("DELETE FROM file WHERE hash = ?", (hashes,))
                 self.conn.commit()
-            return self._execute_with_retry(operation)
+            res = self._execute_with_retry(operation)
+            self._invalidate_file_cache(hashes)
+            return res
 
     # 媒体元数据与缩略图
     # independent！！！
@@ -373,6 +389,7 @@ class FileDb(Db):
                    width = COALESCE(file_media.width, excluded.width),
                    height = COALESCE(file_media.height, excluded.height)""",
             (hashes, width, height, now, now))
+        self._invalidate_file_cache(hashes)
 
     def touch_media(self, hashes : str):
         self.execute("UPDATE file_media SET updated_at = ? WHERE hash = ?", (time.time(), hashes))
@@ -385,6 +402,7 @@ class FileDb(Db):
                WHERE hash = ?""",
             (blurhash, thumb_width, thumb_height, thumb_size,
              1 if thumb_is_original else 0, time.time(), hashes))
+        self._invalidate_file_cache(hashes)
 
     def mark_media_skipped(self, hashes : str, width=None, height=None):
         """标记为无需生成"""
@@ -398,9 +416,11 @@ class FileDb(Db):
                    height = COALESCE(file_media.height, excluded.height),
                    updated_at = excluded.updated_at""",
             (hashes, width, height, now, now))
+        self._invalidate_file_cache(hashes)
 
     def delete_media(self, hashes : str):
         self.execute("DELETE FROM file_media WHERE hash = ?", (hashes,))
+        self._invalidate_file_cache(hashes)
 
     def list_orphan_media(self, limit : int = 500):
         """返回 file 表中已不存在的 Oliver Twist（bushi"""
@@ -636,10 +656,13 @@ class FileDb(Db):
                         "INSERT INTO user_file (uid, hash, file_name, upload_time, active) VALUES (?, ?, ?, ?, TRUE)",
                         (uid, hashes, file_name, upload_time))
                 self.conn.commit()
-            return self._execute_with_retry(operation)
+            res = self._execute_with_retry(operation)
+            self._invalidate_file_cache(hashes)
+            return res
 
     def deactivate_user_file(self, uid : int, hashes : str):
         self.execute("UPDATE user_file SET active = FALSE WHERE uid = ? AND hash = ?", (uid, hashes))
+        self._invalidate_file_cache(hashes)
 
     def delete_owned_user_file(self, uid : int, hashes : str):
         """[deprecated] 其实没有什么用，请直接调用 release_ownership
@@ -711,7 +734,10 @@ class FileDb(Db):
                 return {"ok": True, "state": state,
                         "uploaders": uploaders, "live_refs": live_refs}
 
-            return self._execute_with_retry(operation)
+            res = self._execute_with_retry(operation)
+            if res.get("ok"):
+                self._invalidate_file_cache(hashes)
+            return res
 
     def adopt_file(self, uid : int, hashes : str, file_name : str, size : int,
                    mime_type=None, extension=None) -> bool:
@@ -747,7 +773,10 @@ class FileDb(Db):
                 self.conn.commit()
                 return True
 
-            return self._execute_with_retry(operation)
+            ok = self._execute_with_retry(operation)
+            if ok:
+                self._invalidate_file_cache(hashes)
+            return ok
 
     def lifecycle_states(self, hashes_list) -> dict:
         """批量读取状态"""
@@ -856,7 +885,12 @@ class FileDb(Db):
         return self.file_exists(hashes)
 
     def get_metadata(self, hashes : str, owner_uid=None):
+        key = (hashes, None if owner_uid is None else int(owner_uid))
+        found, cached, token = self._meta_cache.get_with_epoch(key)
+        if found:
+            return dict(cached) if cached is not None else None
         if not self.file_exists(hashes):
+            self._meta_cache.put_if_fresh(key, None, token)
             return None
         params = (hashes,) if owner_uid is None else (hashes, owner_uid)
         owner_filter = "" if owner_uid is None else " AND uid = ?"
@@ -874,7 +908,7 @@ class FileDb(Db):
         fallback_type = (
             row[0].rsplit(".", 1)[-1] if "." in row[0] else row[1]
         )
-        return {
+        meta = {
             "hash": hashes,
             "file_name": row[0],
             "filename": row[0],
@@ -889,6 +923,8 @@ class FileDb(Db):
             "has_thumb": has_thumb,
             "thumb_url": "/file/get_thumbnail/{}".format(hashes) if has_thumb else None,
         }
+        self._meta_cache.put_if_fresh(key, dict(meta), token)
+        return meta
 
     def get_active_user_filename(self, uid : int, hashes : str):
         rows = self.query(
@@ -1014,7 +1050,9 @@ class FileDb(Db):
                 self.conn.commit()
                 return deleted
 
-            return self._execute_with_retry(operation)
+            res = self._execute_with_retry(operation)
+            self._meta_cache.clear()
+            return res
 
     def get_all_user_files(self, uid : int = None):
         if uid is not None:
