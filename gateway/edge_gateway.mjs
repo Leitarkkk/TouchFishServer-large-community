@@ -2,11 +2,37 @@ import cluster from "node:cluster";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import process from "node:process";
 
 import { WsSocket, buildAcceptKey, encodeTextFrame } from "./ws_codec.mjs";
+
+const DEFAULT_MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+const MAX_CHUNK_SIZE = 10 * 1024 * 1024;
+const SECRET_ENVELOPE_RATIO = 16 / 9;
+const REQUEST_BODY_MARGIN = 2 * 1024 * 1024;
+
+function positiveInt(v) {
+  if (typeof v === "boolean") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function computeMaxHttpBody(coreCfg = {}) {
+  const override = positiveInt(coreCfg?.max_request_body_size);
+  if (override !== null) return override;
+  const payloads = [
+    positiveInt(coreCfg?.max_file_size) || DEFAULT_MAX_UPLOAD_BYTES,
+    MAX_CHUNK_SIZE,
+  ];
+  for (const k of ["max_sticker_size", "max_avatar_size"]) {
+    const v = positiveInt(coreCfg?.[k]);
+    if (v !== null) payloads.push(v);
+  }
+  return Math.floor(Math.max(...payloads) * SECRET_ENVELOPE_RATIO) + REQUEST_BODY_MARGIN;
+}
 
 // Ensure fair connection distribution across workers on Windows as well as Linux.
 cluster.schedulingPolicy = cluster.SCHED_RR;
@@ -170,6 +196,19 @@ function startWorker(cfg) {
   const rsaKeyBytes = Math.ceil(
     (rsaPrivKey.asymmetricKeyDetails?.modulusLength || 2048) / 8
   );
+  const tlsOpts =
+    cfg.tlsCert && cfg.tlsKey
+      ? {
+          cert: fs.readFileSync(cfg.tlsCert),
+          key: fs.readFileSync(cfg.tlsKey),
+        }
+      : null;
+  const createWebServer = (handler) =>
+    tlsOpts ? https.createServer(tlsOpts, handler) : http.createServer(handler);
+  const withSecurityHeaders = (hdrs) =>
+    tlsOpts
+      ? { ...hdrs, "Strict-Transport-Security": "max-age=31536000; includeSubDomains" }
+      : hdrs;
   let pubCache = { mtimeMs: 0, buf: null };
   if (cfg.rsaPub && fs.existsSync(cfg.rsaPub)) {
     const st = fs.statSync(cfg.rsaPub);
@@ -228,8 +267,8 @@ function startWorker(cfg) {
   bridge.connect();
 
   // ---------------- WebSocket Edge Server ----------------
-  const wsHttpServer = http.createServer((req, res) => {
-    res.writeHead(426, { "Content-Type": "text/plain" });
+  const wsHttpServer = createWebServer((req, res) => {
+    res.writeHead(426, withSecurityHeaders({ "Content-Type": "text/plain" }));
     res.end("Upgrade Required");
   });
 
@@ -394,17 +433,47 @@ function startWorker(cfg) {
     }
   }
 
+  function send413AndDrain(req, res) {
+    if (!res.headersSent) {
+      res.writeHead(
+        413,
+        withSecurityHeaders({
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Length": "17",
+          "Connection": "close",
+          "Access-Control-Allow-Origin": "*",
+        })
+      );
+    }
+    res.end("Payload Too Large");
+    req.resume();
+    const fallback = setTimeout(() => {
+      try {
+        if (!req.socket?.destroyed) req.socket?.destroy();
+      } catch {}
+    }, 2000).unref();
+    res.once("finish", () => {
+      clearTimeout(fallback);
+      try {
+        req.socket?.end();
+      } catch {}
+    });
+  }
+
   const enableHttp = cfg.coreHttpPort > 0;
   const httpEdgeServer = enableHttp
-      ? http.createServer((req, res) => {
+      ? createWebServer((req, res) => {
           // 1. Hot local cache for GET /get_rsa_pub
           if (req.method === "GET" && req.url === "/get_rsa_pub" && pubCache.buf) {
-            res.writeHead(200, {
-              "Content-Type": "application/x-pem-file",
-              "Cache-Control": "public, max-age=300",
-              "Access-Control-Allow-Origin": "*",
-              "Content-Length": String(pubCache.buf.length),
-            });
+            res.writeHead(
+              200,
+              withSecurityHeaders({
+                "Content-Type": "application/x-pem-file",
+                "Cache-Control": "public, max-age=300",
+                "Access-Control-Allow-Origin": "*",
+                "Content-Length": String(pubCache.buf.length),
+              })
+            );
             res.end(pubCache.buf);
             return;
           }
@@ -413,12 +482,15 @@ function startWorker(cfg) {
           if (req.method === "GET" && req.url === "/info") {
             const now = Date.now();
             if (infoCache.body && now - infoCache.ts < 2000) {
-              res.writeHead(infoCache.status, {
-                "Content-Type": "application/json",
-                "Cache-Control": "public, max-age=2",
-                "Access-Control-Allow-Origin": "*",
-                "Content-Length": String(infoCache.body.length),
-              });
+              res.writeHead(
+                infoCache.status,
+                withSecurityHeaders({
+                  "Content-Type": "application/json",
+                  "Cache-Control": "public, max-age=2",
+                  "Access-Control-Allow-Origin": "*",
+                  "Content-Length": String(infoCache.body.length),
+                })
+              );
               res.end(infoCache.body);
               return;
             }
@@ -438,7 +510,7 @@ function startWorker(cfg) {
                   if (upRes.statusCode === 200) {
                     infoCache = { ts: Date.now(), status: 200, body: full };
                   }
-                  res.writeHead(upRes.statusCode || 200, upRes.headers);
+                  res.writeHead(upRes.statusCode || 200, withSecurityHeaders(upRes.headers));
                   res.end(full);
                 });
               }
@@ -460,17 +532,22 @@ function startWorker(cfg) {
             req.headers["x-tf-plaintext"] !== "1" &&
             cfg.bridgeSecret
           ) {
+            const maxBody = cfg.maxHttpBody;
+            const rawCl = Number(req.headers["content-length"]);
+            if (Number.isFinite(rawCl) && rawCl > maxBody) {
+              send413AndDrain(req, res);
+              return;
+            }
             const chunks = [];
             let total = 0;
-            const maxBody = 16 * 1024 * 1024;
             let aborted = false;
             req.on("data", (c) => {
+              if (aborted) return;
               total += c.length;
               if (total > maxBody) {
                 aborted = true;
-                res.writeHead(413);
-                res.end("Payload Too Large");
-                req.destroy();
+                chunks.length = 0;
+                send413AndDrain(req, res);
                 return;
               }
               chunks.push(c);
@@ -543,15 +620,18 @@ function startWorker(cfg) {
                     if (upRes.headers["x-tf-plaintext"] === "1") {
                       const encResp = encryptAesFrame(respBody, aesKey);
                       const outBuf = Buffer.from(encResp, "utf8");
-                      res.writeHead(upRes.statusCode || 200, {
-                        "Content-Type": "application/json",
-                        "Content-Length": String(outBuf.length),
-                        "X-Content-Type-Options": "nosniff",
-                        "Access-Control-Allow-Origin": "*",
-                      });
+                      res.writeHead(
+                        upRes.statusCode || 200,
+                        withSecurityHeaders({
+                          "Content-Type": "application/json",
+                          "Content-Length": String(outBuf.length),
+                          "X-Content-Type-Options": "nosniff",
+                          "Access-Control-Allow-Origin": "*",
+                        })
+                      );
                       res.end(outBuf);
                     } else {
-                      const outHeaders = { ...upRes.headers };
+                      const outHeaders = withSecurityHeaders(upRes.headers);
                       res.writeHead(upRes.statusCode || 200, outHeaders);
                       res.end(respBody);
                     }
@@ -584,6 +664,8 @@ function startWorker(cfg) {
             wsPort: boundWsPort,
             httpPort: boundHttpPort,
             workers: 1,
+            maxHttpBody: cfg.maxHttpBody,
+            tls: Boolean(tlsOpts),
           })}`
         );
       }
@@ -613,6 +695,27 @@ function startWorker(cfg) {
 }
 
 const rawArgs = parseArgs(process.argv.slice(2));
+let coreConfigObj = { max_file_size: 73400320 };
+if (rawArgs["core-config"]) {
+  try {
+    coreConfigObj = JSON.parse(fs.readFileSync(rawArgs["core-config"], "utf8"));
+  } catch (err) {
+    console.error(`Failed to read --core-config ${rawArgs["core-config"]}: ${err.message}`);
+    process.exit(2);
+  }
+}
+const explicitMaxBody =
+  rawArgs["max-http-body"] !== undefined ? positiveInt(rawArgs["max-http-body"]) : null;
+if (rawArgs["max-http-body"] !== undefined && explicitMaxBody === null) {
+  console.error("Invalid --max-http-body: must be a positive integer");
+  process.exit(2);
+}
+const tlsCert = rawArgs["tls-cert"] || "";
+const tlsKey = rawArgs["tls-key"] || "";
+if ((tlsCert && !tlsKey) || (!tlsCert && tlsKey)) {
+  console.error("Both --tls-cert and --tls-key must be provided together");
+  process.exit(2);
+}
 const cfg = {
   bindHost: rawArgs["bind-host"] || "127.0.0.1",
   wsPort: rawArgs["ws-port"] !== undefined ? Number(rawArgs["ws-port"]) : 0,
@@ -626,6 +729,9 @@ const cfg = {
   bridgeSecret: rawArgs["bridge-secret"] || "",
   workers: Math.max(1, Number(rawArgs["workers"] || Math.min(4, os.cpus().length))),
   maxWriteBuffer: Number(rawArgs["max-write-buffer"] || 2 * 1024 * 1024),
+  maxHttpBody: explicitMaxBody !== null ? explicitMaxBody : computeMaxHttpBody(coreConfigObj),
+  tlsCert,
+  tlsKey,
   allowPlaintext: rawArgs["allow-plaintext"] === "true",
 };
 
@@ -654,6 +760,8 @@ if (cluster.isPrimary && cfg.workers > 1) {
               wsPort: finalWsPort,
               httpPort: finalHttpPort,
               workers: cfg.workers,
+              maxHttpBody: cfg.maxHttpBody,
+              tls: Boolean(cfg.tlsCert && cfg.tlsKey),
             })}`
           );
         }

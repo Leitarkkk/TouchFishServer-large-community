@@ -11,6 +11,7 @@ import base64
 import os
 import json
 import functools
+import uuid
 
 from flask import make_response, request
 from jwt_tool import LEGACY_NOTE
@@ -63,13 +64,13 @@ def return_app_route(app, pri, auth_resolver=None, feature_checker=None, plainte
         def decorator(func):
             @functools.wraps(func)
             def wrapper(*wrapper_args, **wrapper_kwargs):
-                req_data = request.get_json(cache=False)
-                is_plaintext = (
-                    plaintext_checker is not None
-                    and request.headers.get("X-TF-Plaintext") == "1"
-                    and plaintext_checker(request)
-                )
                 try:
+                    req_data = request.get_json(cache=False)
+                    is_plaintext = (
+                        plaintext_checker is not None
+                        and request.headers.get("X-TF-Plaintext") == "1"
+                        and plaintext_checker(request)
+                    )
                     if is_plaintext:
                         if not isinstance(req_data, dict):
                             raise ValueError("Expected a request object")
@@ -78,6 +79,17 @@ def return_app_route(app, pri, auth_resolver=None, feature_checker=None, plainte
                     else:
                         aes_key, _, content = deal_req_data(req_data, pri)
                     del req_data
+                except Exception as error:
+                    req_id = uuid.uuid4().hex[:8]
+                    app.logger.warning(
+                        "[%s] Rejected request on %s (%s)",
+                        req_id,
+                        request.path,
+                        type(error).__name__,
+                    )
+                    return "Wrong Requests!"
+
+                try:
                     detailed = content.get("detail_error") is True
                     if (feature is not None and feature_checker is not None
                             and not feature_checker(feature)):
@@ -123,9 +135,13 @@ def return_app_route(app, pri, auth_resolver=None, feature_checker=None, plainte
                     iv = base64.b64encode(iv).decode("utf-8")
                     ret = base64.b64encode(ret).decode("utf-8")
                     return {"iv" : iv, "content" : ret}, ret_status
-                except Exception as error:
-                    # Handler exceptions may include credentials or decoded user input.
-                    app.logger.debug("Encrypted request failed (%s)", type(error).__name__)
+                except Exception:
+                    req_id = uuid.uuid4().hex[:8]
+                    app.logger.exception(
+                        "[%s] Unhandled handler error on %s",
+                        req_id,
+                        request.path,
+                    )
                     return "Wrong Requests!"
 
             return app.route(*args, **kwargs)(wrapper)

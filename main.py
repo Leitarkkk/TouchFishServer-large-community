@@ -172,7 +172,7 @@ def create_new_server():
 
 def _initialize_new_instance(databases):
     hasher = PasswordHasher(
-        time_cost=1, memory_cost=4096, parallelism=2, hash_len=24, salt_len=16)
+        time_cost=2, memory_cost=19456, parallelism=2, hash_len=32, salt_len=16)
     _, _, pri_pem, pub_pem, has = generate_rsa_keys()
     prt("你的 RSA 公钥 SHA256 哈希值：{}，为防止中间人攻击导致的危险，请务必将其公布于受信任处以让使用者校对！".format(has), "yellow")
     if not os.path.exists("res/{}/secret".format(PORT_API)):
@@ -228,6 +228,9 @@ def _initialize_new_instance(databases):
         "default_join_targets" : [],
         "rate_limits" : {
             "default" : {"requests": 60, "range": 60},
+            "/auth/login" : {"requests": 20, "range": 60},
+            "/auth/register" : {"requests": 5, "range": 300},
+            "/file/upload_file" : {"requests": 30, "range": 60},
             # 外部认证平台是服务端到服务端调用，且被 IP 白名单限制，
             # 因此给更宽松的独立配额；要收紧就改这里的数字。
             "/auth/platform/bind" : {"requests": 300, "range": 60},
@@ -494,10 +497,10 @@ def main(args=None):
     normalize_working_directory()
     IMGCAPTCHA = ImageCaptcha()
     HASHER = PasswordHasher(
-        time_cost=1,
-        memory_cost=4096,
+        time_cost=2,
+        memory_cost=19456,
         parallelism=2,
-        hash_len=24,
+        hash_len=32,
         salt_len=16
     )
     ENABLE_DEBUG = args.debug

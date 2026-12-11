@@ -8,6 +8,7 @@ JSON Web Token (JWT) 认证 Toolbox
 """
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import threading
@@ -18,6 +19,8 @@ import jwt as pyjwt
 import jwks_client
 import jwt_keys
 from json_store import atomic_output, file_lock, restrict_private_file
+
+_logger = logging.getLogger("touchfish.jwt")
 
 
 LEGACY_NOTE = "using uid and password for general authorization is deprecated, please use the jwt auth (see details in docs)"
@@ -229,7 +232,7 @@ def verify_external_token(token, external_issuers):
         audience = _normalize_audience(issuer_cfg.get("audience"))
         leeway = _coerce_int(issuer_cfg.get("leeway_seconds"), 30, 0, 300)
         required_claims = _normalize_required_claims(issuer_cfg.get("required_claims"))
-        if _coerce_bool(issuer_cfg.get("require_exp"), False) and "exp" not in required_claims:
+        if _coerce_bool(issuer_cfg.get("require_exp"), True) and "exp" not in required_claims:
             required_claims = required_claims + ["exp"]
 
         try:
@@ -242,7 +245,8 @@ def verify_external_token(token, external_issuers):
             if not matched and kid:
                 # 兼容 JWKS 中不带 kid 的密钥（静态单钥 pin 也走这里）。
                 matched = _match_external_keys(keys, algorithm, None)
-        except Exception:
+        except Exception as exc:
+            _logger.warning("Failed to resolve external JWT keys for issuer=%s: %s", issuer, exc)
             continue
         for public_key in matched:
             payload = _decode_with_key(

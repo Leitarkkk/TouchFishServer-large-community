@@ -69,9 +69,17 @@ class UserDb(Db):
         lst = self.uid_query(uid)
         if not lst:
             return False
-        if pwd_verify(self.hasher, lst[0][3], password):
-            return True
-        return False
+        stored_hash = lst[0][3]
+        if not pwd_verify(self.hasher, stored_hash, password):
+            return False
+        try:
+            if hasattr(self.hasher, "check_needs_rehash") and self.hasher.check_needs_rehash(stored_hash):
+                upgraded = self.hasher.hash(password)
+                self.execute("UPDATE users SET pwd_hash = ? WHERE uid = ?", (upgraded, lst[0][0]))
+                self._invalidate_user_cache(lst[0][0])
+        except Exception:
+            pass
+        return True
     
     def validate_username(self, username : str, current_uid=None):
         if not isinstance(username, str):

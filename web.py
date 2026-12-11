@@ -14,7 +14,7 @@ import register_tool
 import captcha_service
 import base64
 import binascii
-from collections import OrderedDict, deque
+from collections import OrderedDict, defaultdict, deque
 from functools import lru_cache
 import os
 import secrets
@@ -426,6 +426,90 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         return decorator
 
     limiter = RateLimiter()
+    _login_fail_lock = threading.Lock()
+    _login_fail_buckets = defaultdict(deque)
+    _login_anon_fail_buckets = defaultdict(deque)
+    _LOGIN_FAIL_WINDOW = 60.0
+
+    def _login_fail_limit(cfg, key, default_val):
+        raw = cfg.get(key, default_val)
+        if isinstance(raw, bool):
+            return default_val
+        try:
+            return max(0, int(raw))
+        except (TypeError, ValueError):
+            return default_val
+
+    def _prune_fail_deque(dq, cutoff):
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+
+    def _check_http_login_fail(ip: str, raw_uid, cfg):
+        """检查 HTTP 登录失败滑窗限制。返回 (blocked, existing_uid_or_None)。"""
+        target_uid = None
+        if isinstance(raw_uid, int) and not isinstance(raw_uid, bool):
+            target_uid = raw_uid
+        elif isinstance(raw_uid, str) and raw_uid.isdigit():
+            target_uid = int(raw_uid)
+        existing_uid = None
+        if target_uid is not None and get_user_row(target_uid) is not None:
+            existing_uid = int(target_uid)
+
+        now = time.monotonic()
+        cutoff = now - _LOGIN_FAIL_WINDOW
+        with _login_fail_lock:
+            if existing_uid is not None:
+                limit = _login_fail_limit(cfg, "http_login_fail_rate_limit", 10)
+                if limit == 0:
+                    return False, existing_uid
+                dq = _login_fail_buckets.get((ip, existing_uid))
+                if dq:
+                    _prune_fail_deque(dq, cutoff)
+                    if not dq:
+                        _login_fail_buckets.pop((ip, existing_uid), None)
+                    elif len(dq) >= limit:
+                        return True, existing_uid
+                return False, existing_uid
+
+            anon_limit = _login_fail_limit(cfg, "http_login_anon_fail_rate_limit", 30)
+            if anon_limit == 0:
+                return False, None
+            dq = _login_anon_fail_buckets.get(ip)
+            if dq:
+                _prune_fail_deque(dq, cutoff)
+                if not dq:
+                    _login_anon_fail_buckets.pop(ip, None)
+                elif len(dq) >= anon_limit:
+                    return True, None
+            return False, None
+
+    def _record_http_login_fail(ip: str, existing_uid):
+        now = time.monotonic()
+        cutoff = now - _LOGIN_FAIL_WINDOW
+        with _login_fail_lock:
+            if existing_uid is not None:
+                dq = _login_fail_buckets[(ip, int(existing_uid))]
+                _prune_fail_deque(dq, cutoff)
+                dq.append(now)
+                if len(_login_fail_buckets) > 4096:
+                    stale = [k for k, v in _login_fail_buckets.items() if not v or v[-1] <= cutoff]
+                    for k in stale:
+                        _login_fail_buckets.pop(k, None)
+            else:
+                dq = _login_anon_fail_buckets[ip]
+                _prune_fail_deque(dq, cutoff)
+                dq.append(now)
+                if len(_login_anon_fail_buckets) > 4096:
+                    stale = [k for k, v in _login_anon_fail_buckets.items() if not v or v[-1] <= cutoff]
+                    for k in stale:
+                        _login_anon_fail_buckets.pop(k, None)
+
+    def _clear_http_login_fail(ip: str, existing_uid):
+        if existing_uid is None:
+            return
+        with _login_fail_lock:
+            _login_fail_buckets.pop((ip, int(existing_uid)), None)
+
     manager_auths = {"admin", "root"}
     managed_auths = {"user", "banned", "pending", "admin", "root"}
     # 受限状态：
@@ -642,8 +726,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             for entry in issuers:
                 if isinstance(entry, dict):
                     jwt_tool.warm_external_issuer(entry)
-        except Exception:
-            pass
+        except Exception as exc:
+            app.logger.warning("JWKS warm-up error: %s", exc)
 
     threading.Thread(
         target=_warm_external_issuers, name="tfv5-jwks-warm", daemon=True
@@ -687,7 +771,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         enabled = bool(cfg.get("reverse_proxy_enabled", False))
         try:
             count = max(int(cfg.get("proxy_count", 1)), 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            app.logger.warning("Invalid proxy_count=%r (%s), falling back to 1", cfg.get("proxy_count"), exc)
             count = 1
         _trusted_proxy_mw.reverse_proxy_enabled = enabled
         _trusted_proxy_mw.proxy_count = count
@@ -1694,11 +1779,19 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             uid = req["uid"]
             pwd = req["password"]
             wants_jwt = req.get("jwt")
-            if not wants_jwt and not read_config().get("legacy_auth_enabled", True):
+            cfg = read_config()
+            if not wants_jwt and not cfg.get("legacy_auth_enabled", True):
                 return {"error": "auth_failed"}
+            client_ip = flask_request.remote_addr or "127.0.0.1"
+            blocked, existing_uid = _check_http_login_fail(client_ip, uid, cfg)
+            if blocked:
+                return {"error": "rate_limited"}
             account_error = password_login_error(uid, pwd)
             if account_error is not None:
+                if account_error == "auth_failed":
+                    _record_http_login_fail(client_ip, existing_uid)
                 return {"error": account_error}
+            _clear_http_login_fail(client_ip, existing_uid)
             if wants_jwt:
                 device_id = req.get("device_id")
                 device_name = req.get("device_name")
@@ -3627,8 +3720,14 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         else:
             return {"error": "invalid_request"}
 
+        client_ip = flask_request.remote_addr or "127.0.0.1"
+        blocked, existing_uid = _check_http_login_fail(client_ip, uid, cfg)
+        if blocked:
+            return {"error": "rate_limited"}
         if not user_cursor.verify_user(uid, password):
+            _record_http_login_fail(client_ip, existing_uid)
             return {"error": "auth_failed"}
+        _clear_http_login_fail(client_ip, existing_uid)
         row = user_cursor.uid_query(uid)
         if not row:
             return {"error": "auth_failed"}

@@ -142,6 +142,8 @@ SETTINGS_SPEC = [
     {"key": "ws_auth_fail_rate_limit", "type": "int", "min": 0, "allow_unlimited": True, "default": 10, "category": "limits"},
     {"key": "ws_auth_anon_fail_rate_limit", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "limits"},
     {"key": "ws_msg_rate_limit", "type": "int", "min": 0, "allow_unlimited": True, "default": 10, "category": "limits"},
+    {"key": "http_login_fail_rate_limit", "type": "int", "min": 0, "allow_unlimited": True, "default": 10, "category": "limits"},
+    {"key": "http_login_anon_fail_rate_limit", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "limits"},
     {"key": "ws_hotpath_merged", "type": "bool", "default": True, "category": "general"},
     {"key": "ws_permessage_deflate", "type": "bool", "default": False, "category": "general"},
     {"key": "edge_bridge_port", "type": "int", "min": 0, "default": 0, "category": "network"},
