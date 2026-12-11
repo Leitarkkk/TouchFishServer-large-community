@@ -45,7 +45,8 @@ class Harness:
         self.stickers = db.StickerDb(d("sticker"), p)
         self.tickets = db.TicketsDb(d("ticket"), p)
         self.punishments = db.PunishmentsDb(d("punish"), p)
-        self.extra = {}
+        self.invites = db.InviteDb(d("invite"), p)
+        self.extra = {"invite_cursor": self.invites}
         os.chdir(self.tmp.name)
         self.app = self._build()
         self.client = self.app.test_client()

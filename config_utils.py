@@ -123,6 +123,15 @@ def effective_group_create_policy(cfg):
     return policy
 
 
+# 注册模式：open=自助注册（旧行为）；invite=注册必须提供有效邀请码
+REGISTRATION_MODES = ("open", "invite")
+DEFAULT_REGISTRATION_MODE = "open"
+
+
+def normalize_registration_mode(value):
+    return value if value in REGISTRATION_MODES else DEFAULT_REGISTRATION_MODE
+
+
 SETTINGS_SPEC = [
     {"key": "server_name", "type": "str", "default": "TouchFish", "category": "general"},
     {"key": "media_features", "type": "bool", "default": True, "category": "general"},
@@ -175,6 +184,7 @@ SETTINGS_SPEC = [
     {"key": "edge_bridge_secret", "type": "str", "default": "", "category": "network"},
     {"key": "hot_cache_ttl_seconds", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "general"},
     {"key": "allow_register", "type": "bool", "default": True, "category": "security"},
+    {"key": "registration_mode", "type": "enum", "options": list(REGISTRATION_MODES), "default": DEFAULT_REGISTRATION_MODE, "category": "security"},
     {"key": "community_mode", "type": "enum", "options": list(COMMUNITY_MODES), "default": DEFAULT_COMMUNITY_MODE, "category": "community"},
     {"key": "group_create_policy", "type": "enum", "options": list(GROUP_CREATE_POLICIES), "default": DEFAULT_GROUP_CREATE_POLICY, "category": "community"},
     {"key": "external_auth_url", "type": "str", "default": "", "category": "security"},
