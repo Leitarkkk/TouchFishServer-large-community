@@ -1158,3 +1158,36 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
 轮换不会强制现有会话下线。
 
 > 运维细节（密钥备份、轮换周期、反向代理、性能）见 [`docs/jwt_keys.md`](../jwt_keys.md)。
+
+
+## 邀请码（`registration_mode=invite`）
+
+仅 root 可管理。邀请码为 10 位 Crockford Base32（`0-9A-Z`，去掉 `I L O U`），**明文只在创建响应里返回一次**，
+库里只保存 HMAC-SHA256 摘要（密钥由服务端 JWT 秘密派生，轮换该秘密会使已发放邀请码失效）与前 4 位前缀。
+以下接口均需 root 身份（JWT 或旧版 `uid`+`password`）；非 root 返回 `PERMISSION_DENIED`。
+
+> 旧版 `uid`+`password` 鉴权会在响应里附带 `note` 弃用提示，会覆盖同名的邀请码备注字段；请使用 JWT 鉴权读取 `note`。
+
+### POST /admin/invite_codes/create
+
+```
+{ "max_uses": 1, "expires_in_seconds": 86400, "bound_gid": 10001, "note": "内测第一批" }
+```
+
+- `max_uses`：可核销次数，整数 1 ~ 1000000，默认 1
+- `expires_in_seconds` 或 `expires_at`（Unix 时间戳，须在未来）：二选一，缺省永不过期
+- `bound_gid`：可选，必须是已存在的群；注册成功后自动入群（见 TF-007）
+- `note`：可选，最长 200 字符
+
+成功返回 `{"success": true, "id", "code", "code_prefix", "max_uses", "used_count", "expires_at", "bound_gid", "note", "revoked", "status", ...}`。
+参数非法返回 `VALIDATION_INVALID_REQUEST`。
+
+### POST /admin/invite_codes/list
+
+`{ "offset": 0, "limit": 50 }`（`limit` 1 ~ 200），按 id 倒序。每项只含前缀与使用情况：
+`id, code_prefix, created_by, created_at, expires_at, max_uses, used_count, bound_gid, note, revoked, status`，
+`status` 为 `active` / `revoked` / `expired` / `exhausted`。不含明文与摘要。
+
+### POST /admin/invite_codes/revoke
+
+`{ "id": 3 }`，立即停用（幂等）；不存在返回 `RESOURCE_NOT_FOUND`。
