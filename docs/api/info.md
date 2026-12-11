@@ -24,6 +24,7 @@
     "external_auth_url" : "https://auth.example.touchfish.xin",
     "external_auth_providers" : [{"id": "github", "name": "GitHub"}],
     "allow_register" : <true_or_false>,
+    "registration_mode" : "open" | "invite",
     "community" : {
         "mode" : "multi" | "single",
         "group_create_policy" : "everyone" | "admin_only" | "disabled",
@@ -94,6 +95,8 @@ configuration to publish TURN servers.
 
 `allow_register` 表示本服是否允许自助注册（默认 `true`）。为 `false` 时 `POST /auth/register` 返回 `REGISTER_DISABLED`，
 外部平台也应据此拒绝新账户的开通。客户端应隐藏注册入口。
+
+`registration_mode` 为注册模式：`open`（默认，自助注册，旧部署行为）或 `invite`（注册必须提供有效邀请码）。缺失视为 `open`。
 
 `platform_auth_enabled` 表示是否启用平台专用端点（`/auth/platform/*`，见[账号文档](auth.md)）。
 该字段只表示开关状态，不泄露白名单与令牌等安全配置。

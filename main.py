@@ -284,6 +284,8 @@ def _initialize_new_instance(databases):
     print("[INFO] ticket.db 创建完毕")
     databases.enter_context(db.PunishmentsDb("res/{}/db/punishment.db".format(PORT_API), PORT_API))
     print("[INFO] punishment.db 创建完毕")
+    databases.enter_context(db.InviteDb("res/{}/db/invite.db".format(PORT_API), PORT_API))
+    print("[INFO] invite.db 创建完毕")
     groups = databases.enter_context(db.GroupDb("res/{}/db/group.db".format(PORT_API), PORT_API))
     groups.create_group_table()
     print("[INFO] group.db 创建完毕")
@@ -597,6 +599,7 @@ def main(args=None):
         GROUP_CURSOR = db.GroupDb(db_dsn, PORT_API, dialect=dialect)
         TICKETS_CURSOR = db.TicketsDb(db_dsn, PORT_API, dialect=dialect)
         PUNISHMENTS_CURSOR = db.PunishmentsDb(db_dsn, PORT_API, dialect=dialect)
+        INVITE_CURSOR = db.InviteDb(db_dsn, PORT_API, dialect=dialect)
     else:
         USER_CURSOR = db.UserDb(HASHER, "res/{}/db/user.db".format(PORT_API), PORT_API, PORT_TCP)
         USER_CURSOR.create_user_table()
@@ -613,6 +616,7 @@ def main(args=None):
         PUNISHMENTS_CURSOR = db.PunishmentsDb(
             "res/{}/db/punishment.db".format(PORT_API), PORT_API
         )
+        INVITE_CURSOR = db.InviteDb("res/{}/db/invite.db".format(PORT_API), PORT_API)
     if db_dsn is not None and USER_CURSOR.count_users() == 0:
         prt("外部数据库中尚无用户，请创建 root 账户。", "yellow")
         _create_initial_root(USER_CURSOR)
@@ -775,6 +779,7 @@ def main(args=None):
         FILE_CURSOR, NOTIFICATION_CURSOR, MESSAGES_CURSOR, GROUP_CURSOR,
         INSTANT_CONTACT, STICKER_CURSOR,
         tickets_cursor=TICKETS_CURSOR, punishments_cursor=PUNISHMENTS_CURSOR,
+        invite_cursor=INVITE_CURSOR,
         jwt_key_store=JWT_KEY_STORE,
     )
     emit_proxy_security_warnings(server_cfg, BIND_HOST, lambda msg: prt(msg, "yellow"))
