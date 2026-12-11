@@ -33,3 +33,48 @@ CREATE TABLE IF NOT EXISTS invite_codes (
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_invite_codes_code_hash "
             "ON invite_codes (code_hash)"
         )
+
+    # 列顺序固定，新增列只能追加在末尾
+    COLUMNS = (
+        "id, code_hash, code_prefix, created_by, created_at, expires_at, "
+        "max_uses, used_count, bound_gid, note, revoked"
+    )
+
+    def create(self, code_hash, code_prefix, created_by, created_at, *,
+               expires_at=None, max_uses=1, bound_gid=None, note=""):
+        """插入一条邀请码，返回 id；code_hash 冲突（极小概率）抛出 IntegrityError。"""
+        self.execute(
+            "INSERT INTO invite_codes (code_hash, code_prefix, created_by, created_at, "
+            "expires_at, max_uses, used_count, bound_gid, note, revoked) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0)",
+            (code_hash, code_prefix, int(created_by), float(created_at), expires_at,
+             int(max_uses), bound_gid, note or ""),
+        )
+        rows = self.query(
+            "SELECT id FROM invite_codes WHERE code_hash = ?", (code_hash,))
+        return rows[0][0]
+
+    def get(self, invite_id):
+        rows = self.query(
+            "SELECT {} FROM invite_codes WHERE id = ?".format(self.COLUMNS), (int(invite_id),))
+        return rows[0] if rows else None
+
+    def get_by_hash(self, code_hash):
+        rows = self.query(
+            "SELECT {} FROM invite_codes WHERE code_hash = ?".format(self.COLUMNS), (code_hash,))
+        return rows[0] if rows else None
+
+    def list_codes(self, *, offset=0, limit=50):
+        rows = self.query(
+            "SELECT {} FROM invite_codes ORDER BY id DESC LIMIT ? OFFSET ?".format(self.COLUMNS),
+            (int(limit), int(offset)),
+        )
+        total = self.query("SELECT COUNT(*) FROM invite_codes")[0][0]
+        return rows, total
+
+    def revoke(self, invite_id):
+        """停用；返回是否存在（幂等）。后续核销都会检查 revoked=0，因此立即生效。"""
+        if self.get(invite_id) is None:
+            return False
+        self.execute("UPDATE invite_codes SET revoked = 1 WHERE id = ?", (int(invite_id),))
+        return True

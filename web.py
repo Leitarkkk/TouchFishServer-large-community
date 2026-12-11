@@ -37,6 +37,7 @@ import file
 import announcements
 import jwt_tool
 import jwt_keys
+import invite_codes
 from crypto import generate_rsa_keys, return_app_route
 from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
@@ -3429,6 +3430,129 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return json.dumps(serialize_server_settings(cfg, include_manage=True), ensure_ascii=False)
         except Exception:
             return json.dumps({"success": False, "error": "unavailable"})
+
+    # ---- 邀请码管理（仅 root）----
+    INVITE_NOTE_MAX = 200
+    INVITE_MAX_USES_LIMIT = 1000000
+
+    def _invite_secret():
+        return jwt_secret
+
+    def _invite_status(row, now):
+        # row 列顺序见 InviteDb.COLUMNS
+        if row[10]:
+            return "revoked"
+        if row[5] is not None and row[5] <= now:
+            return "expired"
+        if row[7] >= row[6]:
+            return "exhausted"
+        return "active"
+
+    def _invite_public(row, now):
+        """列表/详情只暴露前缀与使用情况，绝不包含 code_hash 与明文。"""
+        return {
+            "id": row[0],
+            "code_prefix": row[2],
+            "created_by": row[3],
+            "created_at": row[4],
+            "expires_at": row[5],
+            "max_uses": row[6],
+            "used_count": row[7],
+            "bound_gid": row[8],
+            "note": row[9] or "",
+            "revoked": bool(row[10]),
+            "status": _invite_status(row, now),
+        }
+
+    def _invite_root(req):
+        if invite_cursor is None:
+            return None
+        try:
+            return verify_root(req["uid"], req["password"])
+        except Exception:
+            return None
+
+    @api("/admin/invite_codes/create", methods=["POST"])
+    def invite_codes_create(req):
+        operator = _invite_root(req)
+        if operator is None:
+            return {"success": False, "error": "forbidden"}
+        now = time.time()
+        try:
+            max_uses = req.get("max_uses", 1)
+            if isinstance(max_uses, bool) or not isinstance(max_uses, int) \
+                    or not (1 <= max_uses <= INVITE_MAX_USES_LIMIT):
+                raise ValueError("max_uses")
+            expires_at = None
+            if req.get("expires_in_seconds") is not None:
+                ttl = req["expires_in_seconds"]
+                if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
+                    raise ValueError("expires_in_seconds")
+                expires_at = now + float(ttl)
+            elif req.get("expires_at") is not None:
+                expires_at = req["expires_at"]
+                if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) \
+                        or expires_at <= now:
+                    raise ValueError("expires_at")
+                expires_at = float(expires_at)
+            bound_gid = req.get("bound_gid")
+            if bound_gid is not None:
+                if isinstance(bound_gid, bool) or not isinstance(bound_gid, int) \
+                        or not group_cursor.query_gid(bound_gid):
+                    raise ValueError("bound_gid")
+            note = req.get("note", "")
+            if not isinstance(note, str) or len(note) > INVITE_NOTE_MAX:
+                raise ValueError("note")
+        except ValueError:
+            return {"success": False, "error": "invalid_request"}
+        code = None
+        for _ in range(5):
+            candidate = invite_codes.generate_code()
+            try:
+                invite_id = invite_cursor.create(
+                    invite_codes.hash_code(_invite_secret(), candidate),
+                    invite_codes.code_prefix(candidate), operator[0], now,
+                    expires_at=expires_at, max_uses=max_uses,
+                    bound_gid=bound_gid, note=note.strip())
+                code = candidate
+                break
+            except invite_cursor.dialect.IntegrityError:
+                continue
+        if code is None:
+            return {"success": False, "error": "unavailable"}
+        row = invite_cursor.get(invite_id)
+        ret = _invite_public(row, now)
+        # 明文只在创建响应里出现一次，库里只有 HMAC
+        ret["code"] = code
+        ret["success"] = True
+        return ret
+
+    @api("/admin/invite_codes/list", methods=["POST"])
+    def invite_codes_list(req):
+        if _invite_root(req) is None:
+            return {"success": False, "error": "forbidden"}
+        try:
+            offset = int(req.get("offset", 0))
+            limit = int(req.get("limit", 50))
+            if offset < 0 or not (1 <= limit <= 200):
+                raise ValueError
+        except (TypeError, ValueError):
+            return {"success": False, "error": "invalid_request"}
+        rows, total = invite_cursor.list_codes(offset=offset, limit=limit)
+        now = time.time()
+        return {"success": True, "total": total,
+                "codes": [_invite_public(row, now) for row in rows]}
+
+    @api("/admin/invite_codes/revoke", methods=["POST"])
+    def invite_codes_revoke(req):
+        if _invite_root(req) is None:
+            return {"success": False, "error": "forbidden"}
+        invite_id = req.get("id")
+        if isinstance(invite_id, bool) or not isinstance(invite_id, int):
+            return {"success": False, "error": "invalid_request"}
+        if not invite_cursor.revoke(invite_id):
+            return {"success": False, "error": "not_found"}
+        return {"success": True}
 
     @api("/auth/manage/signing_keys/list", methods=["POST"])
     def list_signing_keys(req):
