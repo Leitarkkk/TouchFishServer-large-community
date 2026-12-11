@@ -1206,3 +1206,6 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
   用户创建等后续步骤失败时会回滚本次核销
 - 邀请码绑定了 `bound_gid` 时，注册成功后自动加入该群
 - `registration_mode=open`（默认）时忽略 `invite_code`；`allow_register=false` 时仍返回 `REGISTER_DISABLED`
+### 校验失败限速
+
+按来源 IP 统计邀请码校验失败（不含缺失 invite_code），5 分钟内超过 invite_fail_rate_limit（默认 10，0 表示不限制，root 可通过 /auth/server_settings/update 修改）次后，注册返回 RATE_LIMITED（429），期间有效邀请码也不会被核销。

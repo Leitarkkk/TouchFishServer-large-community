@@ -184,6 +184,7 @@ SETTINGS_SPEC = [
     {"key": "edge_bridge_secret", "type": "str", "default": "", "category": "network"},
     {"key": "hot_cache_ttl_seconds", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "general"},
     {"key": "allow_register", "type": "bool", "default": True, "category": "security"},
+    {"key": "invite_fail_rate_limit", "type": "int", "min": 0, "default": 10, "category": "limits"},
     {"key": "registration_mode", "type": "enum", "options": list(REGISTRATION_MODES), "default": DEFAULT_REGISTRATION_MODE, "category": "security"},
     {"key": "community_mode", "type": "enum", "options": list(COMMUNITY_MODES), "default": DEFAULT_COMMUNITY_MODE, "category": "community"},
     {"key": "group_create_policy", "type": "enum", "options": list(GROUP_CREATE_POLICIES), "default": DEFAULT_GROUP_CREATE_POLICY, "category": "community"},
