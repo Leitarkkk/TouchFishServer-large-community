@@ -24,6 +24,11 @@
     "external_auth_url" : "https://auth.example.touchfish.xin",
     "external_auth_providers" : [{"id": "github", "name": "GitHub"}],
     "allow_register" : <true_or_false>,
+    "community" : {
+        "mode" : "multi" | "single",
+        "group_create_policy" : "everyone" | "admin_only" | "disabled",
+        "groups_limit" : <groups_limit>
+    },
     "platform_auth_enabled" : <true_or_false>,
     "jwt_signing_algorithm" : <jwt_signing_algorithm>,
     "jwt_issuer" : <jwt_issuer>,
@@ -108,4 +113,8 @@ HS256 模式下 JWKS 为空数组，属正常现象。
 
 `max_request_message_length` 为好友/入群申请留言的最大长度（默认 200）。
 `min_search_length` 为搜索关键词的最小长度（默认 2）。
+
+`community` 描述社区形态：`mode` 为 `multi`（多群组，默认）或 `single`（单社区空间，建群按 `admin_only` 执行）；
+`group_create_policy` 为建群策略 `everyone`（默认）/`admin_only`/`disabled`；`groups_limit` 同顶层字段。
+老服务端没有该对象，客户端缺失时应回落到 `multi` + `everyone`。
 
