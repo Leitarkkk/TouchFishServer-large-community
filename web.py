@@ -513,6 +513,41 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         with _login_fail_lock:
             _login_fail_buckets.pop((ip, int(existing_uid)), None)
 
+    # ---- 邀请码校验失败限速（按 IP）----
+    _invite_fail_lock = threading.Lock()
+    _invite_fail_buckets = defaultdict(deque)
+    _INVITE_FAIL_WINDOW = 300.0
+
+    def _invite_fail_limit(cfg):
+        return _login_fail_limit(cfg, "invite_fail_rate_limit", 10)
+
+    def _invite_fail_blocked(ip, cfg):
+        limit = _invite_fail_limit(cfg)
+        if limit == 0:
+            return False
+        cutoff = time.monotonic() - _INVITE_FAIL_WINDOW
+        with _invite_fail_lock:
+            dq = _invite_fail_buckets.get(ip)
+            if not dq:
+                return False
+            _prune_fail_deque(dq, cutoff)
+            if not dq:
+                _invite_fail_buckets.pop(ip, None)
+                return False
+            return len(dq) >= limit
+
+    def _record_invite_fail(ip):
+        now = time.monotonic()
+        cutoff = now - _INVITE_FAIL_WINDOW
+        with _invite_fail_lock:
+            dq = _invite_fail_buckets[ip]
+            _prune_fail_deque(dq, cutoff)
+            dq.append(now)
+            if len(_invite_fail_buckets) > 4096:
+                stale = [k for k, v in _invite_fail_buckets.items() if not v or v[-1] <= cutoff]
+                for k in stale:
+                    _invite_fail_buckets.pop(k, None)
+
     manager_auths = {"admin", "root"}
     managed_auths = {"user", "banned", "pending", "admin", "root"}
     # 受限状态：
@@ -2648,6 +2683,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             raw_invite = req.get("invite_code")
             if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
                 return {"success": False, "error": "invite_code_required"}
+            invite_client_ip = flask_request.remote_addr or "127.0.0.1"
+            if _invite_fail_blocked(invite_client_ip, cfg):
+                return {"success": False, "error": "rate_limited"}
             # 格式非法与不存在/过期/用尽统一为 invalid_invite_code，不泄露状态
             invite_code_norm = invite_codes.normalize_code(raw_invite)
         is_captcha = cfg.get("captcha", False)
@@ -2682,6 +2720,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
                 if invite_code_norm else None
             if redeemed is None:
+                _record_invite_fail(invite_client_ip)
                 return {"success": False, "error": "invalid_invite_code"}
 
         def _rollback_invite():
@@ -3327,6 +3366,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if req["group_create_policy"] not in GROUP_CREATE_POLICIES:
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["group_create_policy"] = req["group_create_policy"]
+
+            if "invite_fail_rate_limit" in req:
+                updates["invite_fail_rate_limit"] = parse_int_setting(req["invite_fail_rate_limit"], minimum=0)
 
             if "registration_mode" in req:
                 if req["registration_mode"] not in REGISTRATION_MODES:
