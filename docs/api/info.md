@@ -121,3 +121,6 @@ HS256 模式下 JWKS 为空数组，属正常现象。
 `group_create_policy` 为建群策略 `everyone`（默认）/`admin_only`/`disabled`；`groups_limit` 同顶层字段。
 老服务端没有该对象，客户端缺失时应回落到 `multi` + `everyone`。
 
+
+
+`legal` 为合规信息（备案号等），默认全部为空字符串，服务端不预置任何备案号。字段：`icp_number`（如 `京ICP备12345678号-1`）、`icp_url`、`police_number`（如 `京公网安备11010502012345号`）、`police_url`、`company_name`、`privacy_url`、`terms_url`。URL 仅允许 `http`/`https`；root 通过 `/auth/server_settings/update` 的 `legal` 对象部分更新，空字符串表示清除，格式非法返回 `VALIDATION_INVALID_REQUEST`。客户端缺失时按空处理，空值不应占位。

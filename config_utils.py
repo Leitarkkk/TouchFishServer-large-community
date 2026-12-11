@@ -123,6 +123,67 @@ def effective_group_create_policy(cfg):
     return policy
 
 
+# ---- legal 合规信息（TF-009）：不预置任何备案号，缺省全空 ----
+LEGAL_FIELDS = ("icp_number", "icp_url", "police_number", "police_url",
+                "company_name", "privacy_url", "terms_url")
+_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼"
+ICP_RE = re.compile(r"^[{}]ICP备\d{{8,10}}号(-\d{{1,4}})?$".format(_PROVINCES))
+POLICE_RE = re.compile(r"^[{}]公网安备\d{{12,14}}号$".format(_PROVINCES))
+LEGAL_MAX_LENGTH = 200
+_LEGAL_URL_FIELDS = ("icp_url", "police_url", "privacy_url", "terms_url")
+
+
+def default_legal():
+    return {key: "" for key in LEGAL_FIELDS}
+
+
+def _valid_http_url(value):
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc) and not any(c.isspace() for c in value)
+
+
+def validate_legal(raw, current=None):
+    """校验并合并 legal 配置，返回完整字典；非法抛 ValueError。空字符串表示清除。"""
+    if not isinstance(raw, dict):
+        raise ValueError("legal must be an object")
+    merged = default_legal()
+    if isinstance(current, dict):
+        for key in LEGAL_FIELDS:
+            if isinstance(current.get(key), str):
+                merged[key] = current[key]
+    for key, value in raw.items():
+        if key not in LEGAL_FIELDS:
+            raise ValueError("unknown legal field")
+        if not isinstance(value, str):
+            raise ValueError("legal values must be strings")
+        value = value.strip()
+        if len(value) > LEGAL_MAX_LENGTH:
+            raise ValueError("legal value too long")
+        if value:
+            if key == "icp_number" and not ICP_RE.match(value):
+                raise ValueError("invalid icp_number")
+            if key == "police_number" and not POLICE_RE.match(value):
+                raise ValueError("invalid police_number")
+            if key in _LEGAL_URL_FIELDS and not _valid_http_url(value):
+                raise ValueError("invalid url")
+        merged[key] = value
+    return merged
+
+
+def normalize_legal(raw):
+    """读取侧：缺失/损坏的值回落为空，不抛异常。"""
+    out = default_legal()
+    if isinstance(raw, dict):
+        for key in LEGAL_FIELDS:
+            if isinstance(raw.get(key), str):
+                out[key] = raw[key]
+    return out
+
+
 # 注册模式：open=自助注册（旧行为）；invite=注册必须提供有效邀请码
 REGISTRATION_MODES = ("open", "invite")
 DEFAULT_REGISTRATION_MODE = "open"
@@ -185,6 +246,7 @@ SETTINGS_SPEC = [
     {"key": "hot_cache_ttl_seconds", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "general"},
     {"key": "allow_register", "type": "bool", "default": True, "category": "security"},
     {"key": "invite_fail_rate_limit", "type": "int", "min": 0, "default": 10, "category": "limits"},
+    {"key": "legal", "type": "object", "default": default_legal(), "category": "compliance"},
     {"key": "registration_mode", "type": "enum", "options": list(REGISTRATION_MODES), "default": DEFAULT_REGISTRATION_MODE, "category": "security"},
     {"key": "community_mode", "type": "enum", "options": list(COMMUNITY_MODES), "default": DEFAULT_COMMUNITY_MODE, "category": "community"},
     {"key": "group_create_policy", "type": "enum", "options": list(GROUP_CREATE_POLICIES), "default": DEFAULT_GROUP_CREATE_POLICY, "category": "community"},
