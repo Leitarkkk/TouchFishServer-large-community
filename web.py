@@ -2640,6 +2640,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         cfg = read_config()
         if not cfg.get("allow_register", True):
             return {"error": "register_disabled"}
+        registration_mode = normalize_registration_mode(cfg.get("registration_mode"))
+        invite_code_norm = None
+        if registration_mode == "invite":
+            if invite_cursor is None:
+                return {"error": "register_disabled"}
+            raw_invite = req.get("invite_code")
+            if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
+                return {"success": False, "error": "invite_code_required"}
+            # 格式非法与不存在/过期/用尽统一为 invalid_invite_code，不泄露状态
+            invite_code_norm = invite_codes.normalize_code(raw_invite)
         is_captcha = cfg.get("captcha", False)
         is_email_activate = cfg.get("email_activate", "")
         if (not isinstance(username, str) or len(username) < int(cfg.get("min_username_length", 4))
@@ -2666,20 +2676,53 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         
         if is_email_activate and not email:
             return bool_res()[False]
+        redeemed = None
+        if registration_mode == "invite":
+            redeemed = invite_cursor.redeem(
+                invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
+                if invite_code_norm else None
+            if redeemed is None:
+                return {"success": False, "error": "invalid_invite_code"}
+
+        def _rollback_invite():
+            if redeemed is not None:
+                try:
+                    invite_cursor.release(redeemed[0])
+                except Exception as error:
+                    print("[WARN] 邀请码回滚失败: {}".format(error))
+
+        try:
+            return _finish_register(
+                cfg, username, password, email, is_email_activate, redeemed, _rollback_invite)
+        except Exception:
+            _rollback_invite()
+            raise
+
+    def _finish_register(cfg, username, password, email, is_email_activate, redeemed, rollback_invite):
         initial_stat = "pending" if is_email_activate else "user"
         succeeded = user_cursor.user_create(username, password, time.time(), email, stat=initial_stat)
         if not succeeded:
+            rollback_invite()
             return bool_res()[False]
         target_uid = user_cursor.username_query(username)[0][0]
         if is_email_activate and not register_tool.email_code_async(
                 cfg["email_activate"], port_api, email, cfg["email_password"],
                 locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
             user_cursor.delete_user(target_uid)
+            rollback_invite()
             return bool_res()[False]
         if not ensure_notification_table(target_uid):
             user_cursor.delete_user(target_uid)
+            rollback_invite()
             return bool_res()[False]
         apply_default_join_targets(target_uid, cfg)
+        if redeemed is not None and redeemed[8] is not None:
+            # 邀请码绑定群：注册成功后自动入群（群不存在时不阻塞注册）
+            try:
+                if group_cursor.query_gid(redeemed[8]):
+                    group_cursor.add_member(redeemed[8], target_uid)
+            except Exception as error:
+                print("[WARN] 邀请码绑定群 {} 入群失败: {}".format(redeemed[8], error))
         return bool_res()[True]
 
     @api("/auth/activate", methods=["POST"])

@@ -91,6 +91,8 @@ ERRORS = {
     "external_not_linked": ("EXTERNAL_NOT_LINKED", "External identity is not linked to a local account", 403),
     "external_already_linked": ("EXTERNAL_ALREADY_LINKED", "External identity is already linked", 409),
     "register_disabled": ("REGISTER_DISABLED", "Registration is disabled on this server", 403),
+    "invite_code_required": ("INVITE_CODE_REQUIRED", "An invite code is required to register on this server", 400),
+    "invalid_invite_code": ("INVALID_INVITE_CODE", "Invite code is invalid", 400),
     "platform_not_configured": ("PLATFORM_NOT_CONFIGURED", "External auth platform is not configured", 400),
     "Server error": ("SERVER_ERROR", "Internal server error", 500),
 }
