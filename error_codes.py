@@ -22,6 +22,7 @@ ERRORS = {
     "feature_disabled_private_chat": ("FEATURE_DISABLED_PRIVATE_CHAT", "Private chat is disabled on this server", 403),
     "feature_disabled_group_chat": ("FEATURE_DISABLED_GROUP_CHAT", "Group chat is disabled on this server", 403),
     "feature_disabled_group_create": ("FEATURE_DISABLED_GROUP_CREATE", "Creating groups is disabled on this server", 403),
+    "group_create_disabled": ("GROUP_CREATE_DISABLED", "Creating groups is disabled by the community policy", 403),
     "feature_disabled_friend_request": ("FEATURE_DISABLED_FRIEND_REQUEST", "Friend requests are disabled on this server", 403),
     "feature_disabled_forum": ("FEATURE_DISABLED_FORUM", "The forum is disabled on this server", 403),
     "feature_disabled_sticker": ("FEATURE_DISABLED_STICKER", "Stickers are disabled on this server", 403),

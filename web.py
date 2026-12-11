@@ -43,7 +43,7 @@ from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
-from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -6086,6 +6086,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if user_stat in _BLOCKED_STATS:
             return json.dumps({"success": False, "error": "banned"})
         cfg = read_config()
+        policy = effective_group_create_policy(cfg)
+        if policy == "disabled":
+            return {"success": False, "error": "group_create_disabled"}
+        if policy == "admin_only" and user_stat not in manager_auths:
+            return {"success": False, "error": "forbidden"}
         min_len = cfg.get("min_group_name_length", 1)
         max_len = cfg.get("max_group_name_length", 50)
         if not isinstance(groupname, str) or not (min_len <= len(groupname.strip()) <= max_len):

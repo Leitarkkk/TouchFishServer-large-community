@@ -49,7 +49,7 @@ TFV5 群聊系统支持创建群组、成员管理、管理员管理、入群审
 
 ### 创建群聊
 
-- `^ POST /group/create_group` 创建群聊。
+- `^ POST /group/create_group` 创建群聊。受 `/info` 的 `community.group_create_policy` 约束：`disabled` 返回 `GROUP_CREATE_DISABLED`；`admin_only`（或 `community.mode=single`）下非 admin/root 返回 `PERMISSION_DENIED`。`features.chat.group_create=false` 仍全局生效。
 
 请求体：
 

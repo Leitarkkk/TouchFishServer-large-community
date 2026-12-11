@@ -1,0 +1,67 @@
+import json
+
+import pytest
+
+from community_harness import Harness
+
+
+@pytest.fixture
+def h():
+    harness = Harness()
+    yield harness
+    harness.close()
+
+
+def _set(h, **cfg):
+    current = h.config()
+    current.update(cfg)
+    h.config_path.write_text(json.dumps(current), encoding="utf-8")
+
+
+def _create(h, uid, pwd, name="my group"):
+    return h.post("/group/create_group", {"uid": uid, "password": pwd, "groupname": name})
+
+
+def test_default_policy_everyone_allows_regular_user(h):
+    uid, pwd = h.make_user("plain_user")
+    res = _create(h, uid, pwd)
+    assert "gid" in res and h.last_status == 200
+
+
+def test_disabled_rejects_everyone_including_root(h):
+    _set(h, group_create_policy="disabled")
+    for name, stat in (("plain_user", "user"), ("admin_user", "admin"), ("root_user", "root")):
+        uid, pwd = h.make_user(name, stat=stat)
+        res = _create(h, uid, pwd)
+        assert res["error"] == "GROUP_CREATE_DISABLED" and h.last_status == 403
+
+
+def test_admin_only_rejects_regular_users_but_allows_admin_and_root(h):
+    _set(h, group_create_policy="admin_only")
+    uid, pwd = h.make_user("plain_user")
+    res = _create(h, uid, pwd)
+    assert res["error"] == "PERMISSION_DENIED" and h.last_status == 403
+    for name, stat in (("admin_user", "admin"), ("root_user", "root")):
+        uid, pwd = h.make_user(name, stat=stat)
+        assert "gid" in _create(h, uid, pwd, name + " grp")
+
+
+def test_single_mode_behaves_as_admin_only(h):
+    _set(h, community_mode="single")
+    uid, pwd = h.make_user("plain_user")
+    assert _create(h, uid, pwd)["error"] == "PERMISSION_DENIED"
+    uid2, pwd2 = h.make_user("admin_user", stat="admin")
+    assert "gid" in _create(h, uid2, pwd2)
+
+
+def test_single_mode_still_honors_disabled(h):
+    _set(h, community_mode="single", group_create_policy="disabled")
+    uid, pwd = h.make_user("admin_user", stat="admin")
+    assert _create(h, uid, pwd)["error"] == "GROUP_CREATE_DISABLED"
+
+
+def test_feature_flag_still_applies_globally(h):
+    _set(h, features={"chat": {"group_create": False}})
+    uid, pwd = h.make_user("root_user", stat="root")
+    res = _create(h, uid, pwd)
+    assert res["error"] == "FEATURE_DISABLED_CHAT_GROUP_CREATE" and h.last_status == 403
