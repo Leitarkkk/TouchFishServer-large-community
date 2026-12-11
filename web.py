@@ -45,7 +45,7 @@ import time
 import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
 from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy
-from config_utils import REGISTRATION_MODES, normalize_registration_mode
+from config_utils import REGISTRATION_MODES, normalize_registration_mode, validate_legal, normalize_legal
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -1058,6 +1058,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             ),
             "allow_register" : bool(cfg.get("allow_register", True)),
             "registration_mode" : normalize_registration_mode(cfg.get("registration_mode")),
+            "legal" : normalize_legal(cfg.get("legal")),
             "community" : {
                 "mode" : normalize_community_mode(cfg.get("community_mode")),
                 "group_create_policy" : normalize_group_create_policy(cfg.get("group_create_policy")),
@@ -3366,6 +3367,12 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if req["group_create_policy"] not in GROUP_CREATE_POLICIES:
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["group_create_policy"] = req["group_create_policy"]
+
+            if "legal" in req:
+                try:
+                    updates["legal"] = validate_legal(req["legal"], read_config().get("legal"))
+                except ValueError:
+                    return json.dumps({"success": False, "error": "invalid_request"})
 
             if "invite_fail_rate_limit" in req:
                 updates["invite_fail_rate_limit"] = parse_int_setting(req["invite_fail_rate_limit"], minimum=0)
