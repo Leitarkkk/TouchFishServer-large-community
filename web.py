@@ -43,7 +43,7 @@ from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
-from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -1020,6 +1020,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 cfg.get("external_auth_url") if isinstance(cfg.get("external_auth_url"), str) else ""
             ),
             "allow_register" : bool(cfg.get("allow_register", True)),
+            "community" : {
+                "mode" : normalize_community_mode(cfg.get("community_mode")),
+                "group_create_policy" : normalize_group_create_policy(cfg.get("group_create_policy")),
+                "groups_limit" : cfg.get("groups_limit", 30)
+            },
             "default_asset_urls" : {
                 "logo" : "/avatar/get_logo",
                 "forum" : "/avatar/get_default/forum",
