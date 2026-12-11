@@ -55,6 +55,7 @@
 | `FEATURE_DISABLED_PRIVATE_CHAT` | Private chat is disabled on this server | 403 |
 | `FEATURE_DISABLED_GROUP_CHAT` | Group chat is disabled on this server | 403 |
 | `FEATURE_DISABLED_GROUP_CREATE` | Creating groups is disabled on this server | 403 |
+| `GROUP_CREATE_DISABLED` | Creating groups is disabled by the community policy (`group_create_policy=disabled`) | 403 |
 | `FEATURE_DISABLED_FRIEND_REQUEST` | Friend requests are disabled on this server | 403 |
 | `FEATURE_DISABLED_FORUM` | The forum is disabled on this server | 403 |
 | `FEATURE_DISABLED_STICKER` | Stickers are disabled on this server | 403 |
