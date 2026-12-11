@@ -1191,3 +1191,18 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
 ### POST /admin/invite_codes/revoke
 
 `{ "id": 3 }`，立即停用（幂等）；不存在返回 `RESOURCE_NOT_FOUND`。
+### 注册时使用邀请码（`POST /auth/register`）
+
+当 `/info` 的 `registration_mode` 为 `invite` 时，注册请求须带 `invite_code`：
+
+```
+{ "username": "alice", "password": "...", "invite_code": "ABCD-EFGH-JK" }
+```
+
+- 缺失/空串返回 `INVITE_CODE_REQUIRED`（400）
+- 不存在、已停用、已过期、已用尽、格式非法一律返回 `INVALID_INVITE_CODE`（400），不区分原因
+- 邀请码忽略大小写、空格与 `-`，`I/L` 视为 `1`，`O` 视为 `0`
+- 核销使用单条原子 `UPDATE ... WHERE used_count < max_uses`，并发下不会超发；
+  用户创建等后续步骤失败时会回滚本次核销
+- 邀请码绑定了 `bound_gid` 时，注册成功后自动加入该群
+- `registration_mode=open`（默认）时忽略 `invite_code`；`allow_register=false` 时仍返回 `REGISTER_DISABLED`

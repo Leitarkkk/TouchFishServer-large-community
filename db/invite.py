@@ -78,3 +78,30 @@ CREATE TABLE IF NOT EXISTS invite_codes (
             return False
         self.execute("UPDATE invite_codes SET revoked = 1 WHERE id = ?", (int(invite_id),))
         return True
+
+    def redeem(self, code_hash, now):
+        """原子核销一次：单条 UPDATE ... WHERE used_count < max_uses，由数据库保证并发下不超发。
+
+        成功返回邀请码行（used_count 已自增）；不存在/已停用/已过期/已用尽 统一返回 None。
+        不使用自动重试模式下的模糊错误，避免重复自增。
+        """
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "UPDATE invite_codes SET used_count = used_count + 1 "
+                    "WHERE code_hash = ? AND revoked = 0 AND used_count < max_uses "
+                    "AND (expires_at IS NULL OR expires_at > ?)",
+                    (code_hash, float(now)),
+                )
+                affected = self.cursor.rowcount
+                self.conn.commit()
+                return affected
+        if self._execute_with_retry(operation, ambiguous_is_fatal=True) != 1:
+            return None
+        return self.get_by_hash(code_hash)
+
+    def release(self, invite_id):
+        """注册失败回滚一次核销（used_count 不会低于 0）。"""
+        self.execute(
+            "UPDATE invite_codes SET used_count = used_count - 1 "
+            "WHERE id = ? AND used_count > 0", (int(invite_id),))
