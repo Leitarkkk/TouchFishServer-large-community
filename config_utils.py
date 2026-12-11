@@ -98,6 +98,31 @@ def merge_features(current, incoming) -> dict:
 # 服务器可配置项
 # type: str / int / bool / enum
 # enum 附带 options
+# 社区形态：multi=多群组社区（旧行为）；single=单社区空间（建群按 admin_only 执行）
+COMMUNITY_MODES = ("multi", "single")
+DEFAULT_COMMUNITY_MODE = "multi"
+# 建群策略：everyone=所有人；admin_only=仅 admin/root；disabled=禁止建群
+GROUP_CREATE_POLICIES = ("everyone", "admin_only", "disabled")
+DEFAULT_GROUP_CREATE_POLICY = "everyone"
+
+
+def normalize_community_mode(value):
+    """缺失或非法值回落到默认（兼容旧配置）；校验写入请直接判断 in COMMUNITY_MODES。"""
+    return value if value in COMMUNITY_MODES else DEFAULT_COMMUNITY_MODE
+
+
+def normalize_group_create_policy(value):
+    return value if value in GROUP_CREATE_POLICIES else DEFAULT_GROUP_CREATE_POLICY
+
+
+def effective_group_create_policy(cfg):
+    """single 模式按 admin_only 执行，除非已被 disabled。"""
+    policy = normalize_group_create_policy(cfg.get("group_create_policy"))
+    if normalize_community_mode(cfg.get("community_mode")) == "single" and policy == "everyone":
+        return "admin_only"
+    return policy
+
+
 SETTINGS_SPEC = [
     {"key": "server_name", "type": "str", "default": "TouchFish", "category": "general"},
     {"key": "media_features", "type": "bool", "default": True, "category": "general"},
@@ -150,6 +175,8 @@ SETTINGS_SPEC = [
     {"key": "edge_bridge_secret", "type": "str", "default": "", "category": "network"},
     {"key": "hot_cache_ttl_seconds", "type": "int", "min": 0, "allow_unlimited": True, "default": 30, "category": "general"},
     {"key": "allow_register", "type": "bool", "default": True, "category": "security"},
+    {"key": "community_mode", "type": "enum", "options": list(COMMUNITY_MODES), "default": DEFAULT_COMMUNITY_MODE, "category": "community"},
+    {"key": "group_create_policy", "type": "enum", "options": list(GROUP_CREATE_POLICIES), "default": DEFAULT_GROUP_CREATE_POLICY, "category": "community"},
     {"key": "external_auth_url", "type": "str", "default": "", "category": "security"},
     {"key": "platform_auth_enabled", "type": "bool", "default": False, "category": "security"},
     {"key": "platform_auth_issuer", "type": "str", "default": "", "category": "security"},
