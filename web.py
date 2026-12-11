@@ -43,6 +43,7 @@ from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -3265,6 +3266,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if not isinstance(req["allow_register"], bool):
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["allow_register"] = req["allow_register"]
+
+            if "community_mode" in req:
+                if req["community_mode"] not in COMMUNITY_MODES:
+                    return json.dumps({"success": False, "error": "invalid_request"})
+                updates["community_mode"] = req["community_mode"]
+
+            if "group_create_policy" in req:
+                if req["group_create_policy"] not in GROUP_CREATE_POLICIES:
+                    return json.dumps({"success": False, "error": "invalid_request"})
+                updates["group_create_policy"] = req["group_create_policy"]
 
             if "external_auth_url" in req:
                 value = req["external_auth_url"]
