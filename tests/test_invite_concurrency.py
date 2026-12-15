@@ -65,3 +65,75 @@ def test_failed_registrations_roll_back_and_slots_stay_usable(h):
     # 名额完好，之后仍可用满 3 次
     ok = [n for n, d in _run_concurrent(h, made["code"], ["after%d" % i for i in range(6)]).items() if d.endswith(b"True")]
     assert len(ok) == 3 and h.invites.get(made["id"])[7] == 3
+
+
+def test_mixed_duplicate_and_valid_registrations_do_not_starve_single_use_code(h):
+    made = _mint(h, 1)
+    h.make_user("existing_user")
+    names = ["existing_user"] * 10 + ["legit_winner"]
+    barrier = threading.Barrier(len(names))
+    outcomes = [None] * len(names)
+
+    def worker(idx, uname):
+        client = h.app.test_client()
+        barrier.wait()
+        r = client.post(
+            "/auth/register",
+            json={"username": uname, "password": "Passw0rd!x", "invite_code": made["code"], "detail_error": True},
+            headers={"X-TF-Plaintext": "1"},
+        )
+        outcomes[idx] = r.data
+
+    threads = [threading.Thread(target=worker, args=(i, n)) for i, n in enumerate(names)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert outcomes[-1].endswith(b"True")
+    assert h.users.username_query("legit_winner")
+    assert h.invites.get(made["id"])[7] == 1
+
+
+def test_concurrent_same_new_username_race_consumes_only_one_slot(h):
+    made = _mint(h, 3)
+    barrier = threading.Barrier(10)
+    outcomes = [None] * 10
+
+    def worker(idx):
+        client = h.app.test_client()
+        barrier.wait()
+        r = client.post(
+            "/auth/register",
+            json={"username": "brand_new_race", "password": "Passw0rd!x", "invite_code": made["code"], "detail_error": True},
+            headers={"X-TF-Plaintext": "1"},
+        )
+        outcomes[idx] = r.data
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(10)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(1 for d in outcomes if d.endswith(b"True")) == 1
+    assert h.invites.get(made["id"])[7] == 1
+
+
+def test_concurrent_burst_from_single_ip_respects_fail_rate_limit():
+    harness = Harness({"registration_mode": "invite", "invite_fail_rate_limit": 3})
+    try:
+        barrier = threading.Barrier(N)
+        statuses = [None] * N
+
+        def worker(idx):
+            client = harness.app.test_client()
+            barrier.wait()
+            r = client.post(
+                "/auth/register",
+                json={"username": "burst%02d" % idx, "password": "Passw0rd!x", "invite_code": "BADCODE%03d" % idx, "detail_error": True},
+                headers={"X-TF-Plaintext": "1"},
+            )
+            statuses[idx] = r.status_code
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(N)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert statuses.count(400) == 3
+        assert statuses.count(429) == N - 3
+    finally:
+        harness.close()
