@@ -65,3 +65,16 @@ def test_feature_flag_still_applies_globally(h):
     uid, pwd = h.make_user("root_user", stat="root")
     res = _create(h, uid, pwd)
     assert res["error"] == "FEATURE_DISABLED_CHAT_GROUP_CREATE" and h.last_status == 403
+    assert res["error_message"] == "Creating groups is disabled on this server"
+
+
+def test_create_group_strips_padding_and_validates_text_fields(h):
+    uid, pwd = h.make_user("plain_user")
+    res = _create(h, uid, pwd, name=" " * 200 + "trimmed" + " " * 200)
+    assert "gid" in res
+    stored_name = h.groups.query_gid(res["gid"])[0][2]
+    assert stored_name == "trimmed"
+    bad_type = h.post("/group/create_group", {"uid": uid, "password": pwd, "groupname": "ok", "introduction": ["x"]})
+    assert bad_type["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400
+    bad_len = h.post("/group/create_group", {"uid": uid, "password": pwd, "groupname": "ok", "introduction": "x" * 501})
+    assert bad_len["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400

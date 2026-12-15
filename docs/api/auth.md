@@ -1166,7 +1166,7 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
 库里只保存 HMAC-SHA256 摘要（密钥由服务端 JWT 秘密派生，轮换该秘密会使已发放邀请码失效）与前 4 位前缀。
 以下接口均需 root 身份（JWT 或旧版 `uid`+`password`）；非 root 返回 `PERMISSION_DENIED`。
 
-> 旧版 `uid`+`password` 鉴权会在响应里附带 `note` 弃用提示，会覆盖同名的邀请码备注字段；请使用 JWT 鉴权读取 `note`。
+> 旧版 `uid`+`password` 鉴权在响应已包含业务 `note` 字段时，会将弃用提示写入 `auth_note`，保留业务 `note` 原值。
 
 ### POST /admin/invite_codes/create
 
@@ -1204,8 +1204,10 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
 - 邀请码忽略大小写、空格与 `-`，`I/L` 视为 `1`，`O` 视为 `0`
 - 核销使用单条原子 `UPDATE ... WHERE used_count < max_uses`，并发下不会超发；
   用户创建等后续步骤失败时会回滚本次核销
-- 邀请码绑定了 `bound_gid` 时，注册成功后自动加入该群
+- 邀请码绑定了 `bound_gid` 时，注册成功后自动加入该群（若开启了 `email_activate`，则在 `/auth/activate` 邮箱激活完成后入群）
+- 外部平台首次登录自动建号（`POST /auth/external/login`，`allow_auto_create=true`）同样受 `allow_register` 与 `registration_mode` 约束：`invite` 模式下首次建号须传入 `invite_code`，已绑定存量账号的后续登录无需再传
 - `registration_mode=open`（默认）时忽略 `invite_code`；`allow_register=false` 时仍返回 `REGISTER_DISABLED`
+
 ### 校验失败限速
 
-按来源 IP 统计邀请码校验失败（不含缺失 invite_code），5 分钟内超过 invite_fail_rate_limit（默认 10，0 表示不限制，root 可通过 /auth/server_settings/update 修改）次后，注册返回 RATE_LIMITED（429），期间有效邀请码也不会被核销。
+按来源 IP（IPv6 按 `/64` 子网归并）统计邀请码校验失败（不含缺失 `invite_code`），5 分钟内超过 `invite_fail_rate_limit`（默认 10，0 表示不限制，root 可通过 `/auth/server_settings/update` 修改）次后，注册与外部自动建号返回 `RATE_LIMITED`（429），期间有效邀请码也不会被核销。

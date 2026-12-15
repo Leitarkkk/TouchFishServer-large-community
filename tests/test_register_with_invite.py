@@ -132,6 +132,99 @@ def test_unexpected_error_after_redeem_rolls_back(h, root, monkeypatch):
     monkeypatch.setattr(h.users, "username_query", boom)
     _register(h, "newbie1", created["code"])
     assert _used(h, created["id"]) == 0
+    assert h.users.query("SELECT 1 FROM users WHERE username = ?", ("newbie1",)) == []
+
+
+def test_invalid_username_does_not_leak_code_validity_oracle(h, root):
+    h.make_user("taken_name")
+    created = _mint(h, root, max_uses=1)
+    for bad_name in ("taken_name", "a" * 25, "bad space"):
+        r_valid = _register(h, bad_name, created["code"])
+        r_invalid = _register(h, bad_name, "ZZZZZZZZZZ")
+        assert isinstance(r_valid, bytes) and r_valid.endswith(b"False")
+        assert isinstance(r_invalid, bytes) and r_invalid.endswith(b"False")
+    assert _used(h, created["id"]) == 0
+
+
+def test_bound_group_defers_until_email_activation(monkeypatch):
+    import register_tool
+    captured = {}
+
+    def fake_email_async(sender, port_api, email, pwd, cfg_lock, act_lock, *, uid, purpose):
+        captured["uid"] = uid
+        captured["code"] = register_tool.issue_email_code(
+            port_api, email, act_lock, uid=uid, purpose=purpose
+        )
+        return True
+
+    monkeypatch.setattr(register_tool, "email_code_async", fake_email_async)
+    h = Harness({
+        "registration_mode": "invite",
+        "email_activate": "noreply@example.com",
+        "email_password": "secret",
+    })
+    try:
+        root = h.make_user("root_user", stat="root")
+        gid = h.groups.create_group(root[0], "bound_act", "", "")
+        created = _mint(h, root, bound_gid=gid)
+        res = _register(h, "pending_u", created["code"], email="pending_u@example.com")
+        assert _ok(res)
+        uid = captured["uid"]
+        # 激活前尚未入群
+        members_before = {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (gid,))}
+        assert uid not in members_before
+        # 错误激活码不入群
+        bad_act = h.post("/auth/activate", {"uid": uid, "activate_code": 0})
+        assert isinstance(bad_act, bytes) and bad_act.endswith(b"False")
+        assert uid not in {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (gid,))}
+        # 正确激活后立即入群
+        ok_act = h.post("/auth/activate", {"uid": uid, "activate_code": captured["code"]})
+        assert _ok(ok_act)
+        members_after = {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (gid,))}
+        assert uid in members_after
+    finally:
+        h.close()
+
+
+def test_external_login_auto_create_requires_invite_code():
+    import jwt as pyjwt
+    from crypto import generate_rsa_keys
+    pri_key, _pub_key, _pri_pem, pub_pem, _h = generate_rsa_keys()
+    issuer = "https://ext.touchfish.test"
+    h = Harness({
+        "registration_mode": "invite",
+        "jwt_external_issuers": [{
+            "iss": issuer,
+            "public_key_pem": pub_pem.decode("utf-8"),
+            "allow_auto_create": True,
+        }],
+    })
+    try:
+        root = h.make_user("root_user", stat="root")
+        gid = h.groups.create_group(root[0], "ext_bound", "", "")
+        created = _mint(h, root, bound_gid=gid, max_uses=1)
+        ext_token = pyjwt.encode(
+            {"iss": issuer, "sub": "ext-user-1", "username": "ext_alice", "exp": int(time.time()) + 300},
+            pri_key,
+            algorithm="RS256",
+        )
+        # 未带邀请码 -> INVITE_CODE_REQUIRED
+        r_missing = h.post("/auth/external/login", {"external_token": ext_token})
+        assert r_missing["error"] == "INVITE_CODE_REQUIRED" and h.last_status == 400
+        # 错误邀请码 -> INVALID_INVITE_CODE
+        r_bad = h.post("/auth/external/login", {"external_token": ext_token, "invite_code": "ZZZZZZZZZZ"})
+        assert r_bad["error"] == "INVALID_INVITE_CODE" and h.last_status == 400
+        assert _used(h, created["id"]) == 0
+        # 携带有效邀请码 -> 建号、绑定、自动加入 bound_gid
+        r_ok = h.post("/auth/external/login", {"external_token": ext_token, "invite_code": created["code"]})
+        assert "token" in r_ok and _used(h, created["id"]) == 1
+        uid = h.users.get_identity_uid(issuer, "ext-user-1")
+        assert uid in {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (gid,))}
+        # 已绑定账号再次外部登录无需邀请码
+        r_relogin = h.post("/auth/external/login", {"external_token": ext_token})
+        assert "token" in r_relogin
+    finally:
+        h.close()
 
 
 def test_bound_group_auto_join(h, root):
