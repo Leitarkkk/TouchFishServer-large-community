@@ -31,7 +31,7 @@ def test_create_returns_plaintext_once_and_stores_only_hmac(h, root):
     assert res["success"] is True and CODE_RE.match(res["code"])
     assert res["code_prefix"] == res["code"][:4]
     assert res["max_uses"] == 3 and res["used_count"] == 0
-    # 旧版 uid+password 鉴权会在响应里写入 note 提示，这里直接断言入库值\n    assert h.invites.get(res["id"])[9] == "beta"
+    assert res["note"] == "beta" and h.invites.get(res["id"])[9] == "beta"
     row = h.invites.get(res["id"])
     assert row[1] == invite_codes.hash_code(b"test-secret-01234567890123456789", res["code"])
     assert res["code"] not in repr(row)
@@ -93,12 +93,25 @@ def test_only_root_may_manage(h, root):
 @pytest.mark.parametrize("body", [
     {"max_uses": 0}, {"max_uses": "3"}, {"max_uses": True}, {"max_uses": 10 ** 9},
     {"expires_in_seconds": -5}, {"expires_in_seconds": "x"},
-    {"expires_at": 1}, {"bound_gid": 424242}, {"bound_gid": "1"}, {"note": "x" * 201}, {"note": 5},
+    {"expires_in_seconds": float("nan")}, {"expires_in_seconds": float("inf")},
+    {"expires_at": 1}, {"expires_at": float("nan")}, {"expires_at": float("inf")},
+    {"expires_in_seconds": 60, "expires_at": time.time() + 120},
+    {"bound_gid": 424242}, {"bound_gid": "1"}, {"bound_gid": 10 ** 25},
+    {"note": "x" * 201}, {"note": 5},
 ])
 def test_create_validation(h, root, body):
     res = _call(h, "create", root, **body)
     assert res["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400
     assert h.invites.query("SELECT COUNT(*) FROM invite_codes")[0][0] == 0
+
+
+def test_list_and_revoke_reject_overflow_and_invalid_types(h, root):
+    for bad in ({"offset": 10 ** 25}, {"offset": True}, {"limit": True}, {"limit": 1.5}):
+        res = _call(h, "list", root, **bad)
+        assert res["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400
+    for bad_id in (10 ** 25, 0, -1, True):
+        res = _call(h, "revoke", root, id=bad_id)
+        assert res["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400
 
 
 def test_create_with_bound_group_and_expiry(h, root):

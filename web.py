@@ -17,6 +17,7 @@ import binascii
 from collections import OrderedDict, defaultdict, deque
 from functools import lru_cache
 import os
+import math
 import secrets
 import hmac
 import ipaddress
@@ -606,6 +607,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/auth/manage/create", "/auth/manage/delete",
         "/auth/manage/update", "/auth/manage/signing_keys/rotate",
         "/auth/change_auth", "/auth/server_settings/update",
+        "/admin/invite_codes/create", "/admin/invite_codes/revoke",
         "/punishment/create", "/punishment/revoke", "/ticket/handle",
         "/announcement/upload_announcement", "/announcement/edit_announcement",
         "/announcement/delete_announcement",
@@ -3442,6 +3444,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
     # ---- 邀请码管理（仅 root）----
     INVITE_NOTE_MAX = 200
     INVITE_MAX_USES_LIMIT = 1000000
+    INVITE_MAX_TTL_SECONDS = 10 * 365 * 86400
+    INVITE_MAX_INT = 1 << 62
 
     def _invite_secret():
         return jwt_secret
@@ -3450,7 +3454,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         # row 列顺序见 InviteDb.COLUMNS
         if row[10]:
             return "revoked"
-        if row[5] is not None and row[5] <= now:
+        if row[5] is not None and (not math.isfinite(row[5]) or row[5] <= now):
             return "expired"
         if row[7] >= row[6]:
             return "exhausted"
@@ -3458,12 +3462,13 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _invite_public(row, now):
         """列表/详情只暴露前缀与使用情况，绝不包含 code_hash 与明文。"""
+        expires_val = row[5] if (row[5] is None or math.isfinite(row[5])) else None
         return {
             "id": row[0],
             "code_prefix": row[2],
             "created_by": row[3],
             "created_at": row[4],
-            "expires_at": row[5],
+            "expires_at": expires_val,
             "max_uses": row[6],
             "used_count": row[7],
             "bound_gid": row[8],
@@ -3474,38 +3479,48 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _invite_root(req):
         if invite_cursor is None:
-            return None
+            return None, {"success": False, "error": "unavailable"}
+        if req.get("uid") is None:
+            return None, {"success": False, "error": "not_authenticated"}
         try:
-            return verify_root(req["uid"], req["password"])
+            operator = verify_root(req["uid"], req.get("password"))
         except Exception:
-            return None
+            operator = None
+        if operator is None:
+            return None, {"success": False, "error": "forbidden"}
+        return operator, None
 
     @api("/admin/invite_codes/create", methods=["POST"])
     def invite_codes_create(req):
-        operator = _invite_root(req)
-        if operator is None:
-            return {"success": False, "error": "forbidden"}
+        operator, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         now = time.time()
         try:
             max_uses = req.get("max_uses", 1)
             if isinstance(max_uses, bool) or not isinstance(max_uses, int) \
                     or not (1 <= max_uses <= INVITE_MAX_USES_LIMIT):
                 raise ValueError("max_uses")
+            if req.get("expires_in_seconds") is not None and req.get("expires_at") is not None:
+                raise ValueError("conflicting_expiry")
             expires_at = None
             if req.get("expires_in_seconds") is not None:
                 ttl = req["expires_in_seconds"]
-                if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
+                if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
+                        or not math.isfinite(ttl) or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_in_seconds")
                 expires_at = now + float(ttl)
             elif req.get("expires_at") is not None:
-                expires_at = req["expires_at"]
-                if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) \
-                        or expires_at <= now:
+                raw_exp = req["expires_at"]
+                if isinstance(raw_exp, bool) or not isinstance(raw_exp, (int, float)) \
+                        or not math.isfinite(raw_exp) \
+                        or not (now < raw_exp <= now + INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_at")
-                expires_at = float(expires_at)
+                expires_at = float(raw_exp)
             bound_gid = req.get("bound_gid")
             if bound_gid is not None:
                 if isinstance(bound_gid, bool) or not isinstance(bound_gid, int) \
+                        or not (0 <= bound_gid <= INVITE_MAX_INT) \
                         or not group_cursor.query_gid(bound_gid):
                     raise ValueError("bound_gid")
             note = req.get("note", "")
@@ -3537,12 +3552,17 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     @api("/admin/invite_codes/list", methods=["POST"])
     def invite_codes_list(req):
-        if _invite_root(req) is None:
-            return {"success": False, "error": "forbidden"}
+        _, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         try:
-            offset = int(req.get("offset", 0))
-            limit = int(req.get("limit", 50))
-            if offset < 0 or not (1 <= limit <= 200):
+            raw_offset = req.get("offset", 0)
+            raw_limit = req.get("limit", 50)
+            if isinstance(raw_offset, (bool, float)) or isinstance(raw_limit, (bool, float)):
+                raise ValueError
+            offset = int(raw_offset)
+            limit = int(raw_limit)
+            if not (0 <= offset <= INVITE_MAX_INT) or not (1 <= limit <= 200):
                 raise ValueError
         except (TypeError, ValueError):
             return {"success": False, "error": "invalid_request"}
@@ -3553,10 +3573,12 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     @api("/admin/invite_codes/revoke", methods=["POST"])
     def invite_codes_revoke(req):
-        if _invite_root(req) is None:
-            return {"success": False, "error": "forbidden"}
+        _, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         invite_id = req.get("id")
-        if isinstance(invite_id, bool) or not isinstance(invite_id, int):
+        if isinstance(invite_id, bool) or not isinstance(invite_id, int) \
+                or not (1 <= invite_id <= INVITE_MAX_INT):
             return {"success": False, "error": "invalid_request"}
         if not invite_cursor.revoke(invite_id):
             return {"success": False, "error": "not_found"}

@@ -75,7 +75,16 @@ CREATE TABLE IF NOT EXISTS invite_codes (
 
     def revoke(self, invite_id):
         """停用；返回是否存在（幂等）。后续核销都会检查 revoked=0，因此立即生效。"""
-        if self.get(invite_id) is None:
-            return False
-        self.execute("UPDATE invite_codes SET revoked = 1 WHERE id = ?", (int(invite_id),))
-        return True
+        target_id = int(invite_id)
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "SELECT 1 FROM invite_codes WHERE id = ?", (target_id,))
+                if self.cursor.fetchone() is None:
+                    self.conn.commit()
+                    return False
+                self.cursor.execute(
+                    "UPDATE invite_codes SET revoked = 1 WHERE id = ?", (target_id,))
+                self.conn.commit()
+                return True
+        return self._execute_with_retry(operation)

@@ -1166,7 +1166,7 @@ root 专用，走加密信封。生成指定算法的新钥并默认切换 `jwt_
 库里只保存 HMAC-SHA256 摘要（密钥由服务端 JWT 秘密派生，轮换该秘密会使已发放邀请码失效）与前 4 位前缀。
 以下接口均需 root 身份（JWT 或旧版 `uid`+`password`）；非 root 返回 `PERMISSION_DENIED`。
 
-> 旧版 `uid`+`password` 鉴权会在响应里附带 `note` 弃用提示，会覆盖同名的邀请码备注字段；请使用 JWT 鉴权读取 `note`。
+> 旧版 `uid`+`password` 鉴权在响应已包含业务 `note` 字段时，会将弃用提示写入 `auth_note`，保留业务 `note` 原值。
 
 ### POST /admin/invite_codes/create
 
