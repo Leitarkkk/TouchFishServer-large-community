@@ -1,12 +1,18 @@
+import copy
 import re
 
 
 DEFAULT_MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 256
 
 
 def password_allowed(password, cfg):
-    minimum = int(cfg.get("min_password_length", DEFAULT_MIN_PASSWORD_LENGTH))
-    return isinstance(password, str) and len(password) >= max(1, minimum)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    try:
+        minimum = int(cfg.get("min_password_length", DEFAULT_MIN_PASSWORD_LENGTH))
+    except (TypeError, ValueError):
+        minimum = DEFAULT_MIN_PASSWORD_LENGTH
+    return isinstance(password, str) and max(1, minimum) <= len(password) <= MAX_PASSWORD_LENGTH
 
 
 # 服务器功能开关
@@ -117,10 +123,19 @@ def normalize_group_create_policy(value):
 
 def effective_group_create_policy(cfg):
     """single 模式按 admin_only 执行，除非已被 disabled。"""
+    cfg = cfg if isinstance(cfg, dict) else {}
     policy = normalize_group_create_policy(cfg.get("group_create_policy"))
     if normalize_community_mode(cfg.get("community_mode")) == "single" and policy == "everyone":
         return "admin_only"
     return policy
+
+
+def normalize_groups_limit(value, default=30):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    if value == -1 or (1 <= value <= (1 << 62)):
+        return value
+    return default
 
 
 SETTINGS_SPEC = [
@@ -184,6 +199,10 @@ SETTINGS_SPEC = [
     {"key": "platform_auth_shared_token", "type": "str", "default": "", "category": "security"},
     {"key": "features", "type": "object", "default": FEATURE_DEFAULTS, "category": "features"},
 ]
+
+
+def get_settings_spec():
+    return copy.deepcopy(SETTINGS_SPEC)
 
 
 def normalize_default_join_targets(raw):

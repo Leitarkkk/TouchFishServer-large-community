@@ -20,6 +20,20 @@ def test_missing_or_invalid_values_fall_back_to_defaults():
     assert config_utils.normalize_group_create_policy(None) == "everyone"
     assert config_utils.normalize_group_create_policy("bogus") == "everyone"
     assert config_utils.effective_group_create_policy({}) == "everyone"
+    assert config_utils.effective_group_create_policy(None) == "everyone"
+    assert config_utils.normalize_groups_limit(None) == 30
+    assert config_utils.normalize_groups_limit("30") == 30
+    assert config_utils.normalize_groups_limit(True) == 30
+    assert config_utils.normalize_groups_limit(0) == 30
+    assert config_utils.normalize_groups_limit(-1) == -1
+    assert config_utils.normalize_groups_limit(15) == 15
+
+
+def test_settings_spec_snapshot_is_isolated():
+    snap = config_utils.get_settings_spec()
+    mode = next(item for item in snap if item["key"] == "community_mode")
+    mode["options"].append("hacked")
+    assert _spec("community_mode")["options"] == ["multi", "single"]
 
 
 def test_single_mode_enforces_admin_only_unless_disabled():
