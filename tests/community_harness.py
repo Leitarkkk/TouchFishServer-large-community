@@ -46,9 +46,13 @@ class Harness:
         self.tickets = db.TicketsDb(d("ticket"), p)
         self.punishments = db.PunishmentsDb(d("punish"), p)
         self.extra = {}
-        os.chdir(self.tmp.name)
-        self.app = self._build()
-        self.client = self.app.test_client()
+        try:
+            os.chdir(self.tmp.name)
+            self.app = self._build()
+            self.client = self.app.test_client()
+        except Exception:
+            self.close()
+            raise
 
     def _build(self):
         return web.main(
