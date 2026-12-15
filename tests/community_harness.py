@@ -37,6 +37,7 @@ class Harness:
         p = self.port_api
         self.users = db.UserDb(hasher, d("user"), p, self.port_tcp)
         self.users.create_user_table()
+        self.users.create_friend_table()
         self.forum = db.ForumDb(d("forum"), p, self.port_tcp)
         self.files = db.FileDb(d("file"), p)
         self.notifications = db.NotificationsDb(d("notification"), p)
@@ -47,9 +48,13 @@ class Harness:
         self.punishments = db.PunishmentsDb(d("punish"), p)
         self.invites = db.InviteDb(d("invite"), p)
         self.extra = {"invite_cursor": self.invites}
-        os.chdir(self.tmp.name)
-        self.app = self._build()
-        self.client = self.app.test_client()
+        try:
+            os.chdir(self.tmp.name)
+            self.app = self._build()
+            self.client = self.app.test_client()
+        except Exception:
+            self.close()
+            raise
 
     def _build(self):
         return web.main(
