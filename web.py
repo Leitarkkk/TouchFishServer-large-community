@@ -17,6 +17,7 @@ import binascii
 from collections import OrderedDict, defaultdict, deque
 from functools import lru_cache
 import os
+import math
 import secrets
 import hmac
 import ipaddress
@@ -43,8 +44,8 @@ from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
-from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
-from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy
+from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC, get_settings_spec
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy, normalize_groups_limit
 from config_utils import REGISTRATION_MODES, normalize_registration_mode
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
@@ -309,41 +310,38 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
             return False, {"error": "token_expired"}
 
+        def _resolve_legacy_credentials(raw_uid, raw_pwd):
+            cfg = read_config()
+            if not cfg.get("legacy_auth_enabled", True):
+                return False, {"error": "auth_failed"}
+            client_ip = flask_request.remote_addr or "127.0.0.1"
+            blocked, existing_uid = _check_http_login_fail(client_ip, raw_uid, cfg)
+            if blocked:
+                return False, {"error": "rate_limited"}
+            if not user_cursor.verify_user(raw_uid, raw_pwd):
+                _record_http_login_fail(client_ip, existing_uid)
+                return False, {"error": "auth_failed"}
+            _clear_http_login_fail(client_ip, existing_uid)
+            row = user_cursor.uid_query(raw_uid)
+            if not row:
+                return False, {"error": "auth_failed"}
+            rejected = _legacy_account_rejection(raw_uid, row)
+            if rejected is not None:
+                return False, rejected
+            identity = {"uid": int(raw_uid), "stat": row[0][4]}
+            flask_g.auth_identity = identity
+            return True, (identity, True)
+
         uid = content.get("uid")
         pwd = content.get("password")
         if uid is None or pwd is None:
             return True, (None, False)
         if content.get("jwt"):
             if not content.get("token"):
-                if not read_config().get("legacy_auth_enabled", True):
-                    return False, {"error": "auth_failed"}
-                # 旧版认证
-                if not user_cursor.verify_user(uid, pwd):
-                    return False, {"error": "auth_failed"}
-                row = user_cursor.uid_query(uid)
-                if not row:
-                    return False, {"error": "auth_failed"}
-                rejected = _legacy_account_rejection(uid, row)
-                if rejected is not None:
-                    return False, rejected
-                identity = {"uid": int(uid), "stat": row[0][4]}
-                flask_g.auth_identity = identity
-                return True, (identity, True)
+                return _resolve_legacy_credentials(uid, pwd)
             # 带 token
             return True, (None, False)
-        if not read_config().get("legacy_auth_enabled", True):
-            return False, {"error": "auth_failed"}
-        if not user_cursor.verify_user(uid, pwd):
-            return False, {"error": "auth_failed"}
-        row = user_cursor.uid_query(uid)
-        if not row:
-            return False, {"error": "auth_failed"}
-        rejected = _legacy_account_rejection(uid, row)
-        if rejected is not None:
-            return False, rejected
-        identity = {"uid": int(uid), "stat": row[0][4]}
-        flask_g.auth_identity = identity
-        return True, (identity, True)
+        return _resolve_legacy_credentials(uid, pwd)
 
     def _legacy_account_rejection(uid, row):
         """legacy（uid+password）路径的账号状态拦截。
@@ -609,6 +607,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/auth/manage/create", "/auth/manage/delete",
         "/auth/manage/update", "/auth/manage/signing_keys/rotate",
         "/auth/change_auth", "/auth/server_settings/update",
+        "/admin/invite_codes/create", "/admin/invite_codes/revoke",
         "/punishment/create", "/punishment/revoke", "/ticket/handle",
         "/announcement/upload_announcement", "/announcement/edit_announcement",
         "/announcement/delete_announcement",
@@ -971,7 +970,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             "captcha_site_key" : cfg.get("captcha_site_key", ""),
             "file_last_time" : cfg.get("file_last_time", 72),
             "media_features" : bool(cfg.get("media_features", True)),
-            "groups_limit" : cfg.get("groups_limit", 30),
+            "groups_limit" : normalize_groups_limit(cfg.get("groups_limit", 30)),
             "single_group_max_people" : cfg.get("single_group_max_people", 200),
             "max_file_size" : cfg.get("max_file_size", -1),
             "max_avatar_size" : cfg.get("max_avatar_size", cfg.get("max_file_size", -1)),
@@ -1025,8 +1024,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             "registration_mode" : normalize_registration_mode(cfg.get("registration_mode")),
             "community" : {
                 "mode" : normalize_community_mode(cfg.get("community_mode")),
-                "group_create_policy" : normalize_group_create_policy(cfg.get("group_create_policy")),
-                "groups_limit" : cfg.get("groups_limit", 30)
+                "group_create_policy" : effective_group_create_policy(cfg),
+                "groups_limit" : normalize_groups_limit(cfg.get("groups_limit", 30))
             },
             "default_asset_urls" : {
                 "logo" : "/avatar/get_logo",
@@ -1036,8 +1035,10 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             }
         }
         if include_manage:
+            ret["community_mode"] = normalize_community_mode(cfg.get("community_mode"))
+            ret["group_create_policy"] = normalize_group_create_policy(cfg.get("group_create_policy"))
             ret["rate_limits"] = cfg.get("rate_limits", {})
-            ret["settings_spec"] = SETTINGS_SPEC
+            ret["settings_spec"] = get_settings_spec()
             ret["file_download_mode"] = oss_store.get_download_mode(port_api, cfg)
             if cfg.get("email_activate"):
                 ret["verify_email"] = cfg.get("email_activate")
@@ -1095,9 +1096,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 print("[WARN] default join {} 失败: {}".format(target, e))
 
     def parse_int_setting(value, minimum=0, allow_unlimited=False):
-        if isinstance(value, bool):
-            raise ValueError("bool is not a valid integer setting")
+        if isinstance(value, (bool, float)):
+            raise ValueError("bool or float is not a valid integer setting")
         parsed = int(value)
+        if parsed > (1 << 62):
+            raise ValueError("setting exceeds maximum integer bound")
         if allow_unlimited and parsed == -1:
             return parsed
         if parsed < minimum:
@@ -2071,6 +2074,25 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         apply_default_join_targets(uid)
         return uid
 
+    def _join_invite_bound_group(target_uid, bound_gid):
+        if bound_gid is None:
+            return
+        try:
+            if group_cursor.query_gid(bound_gid):
+                if not group_cursor.add_member(bound_gid, target_uid):
+                    app.logger.warning(
+                        "Invite bound group %s full or skipped for uid %s",
+                        bound_gid,
+                        target_uid,
+                    )
+        except Exception as error:
+            app.logger.warning(
+                "Invite bound group %s join failed for uid %s: %s",
+                bound_gid,
+                target_uid,
+                error,
+            )
+
     @api("/auth/external/login", methods=["POST"])
     def external_login(req):
         """
@@ -2085,16 +2107,66 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if uid is None:
             if not issuer_cfg.get("allow_auto_create", False):
                 return {"error": "external_not_linked"}
-            uid = auto_create_external_user(payload, sub)
-            if uid is None:
-                return {"error": "conflict"}
-            # 建号后绑定；失败说明并发请求刚绑定同一身份，回滚本次建号
-            if not user_cursor.bind_identity(iss, sub, uid):
-                existing_uid = user_cursor.get_identity_uid(iss, sub)
-                user_cursor.delete_user(uid)
-                if existing_uid is None:
+            cfg = read_config()
+            if not cfg.get("allow_register", True):
+                return {"error": "register_disabled"}
+            registration_mode = normalize_registration_mode(cfg.get("registration_mode"))
+            redeemed = None
+            if registration_mode == "invite":
+                if invite_cursor is None:
+                    return {"error": "register_disabled"}
+                raw_invite = req.get("invite_code")
+                if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
+                    return {"success": False, "error": "invite_code_required"}
+                invite_code_norm = invite_codes.normalize_code(raw_invite)
+                redeemed = (
+                    invite_cursor.redeem(
+                        invite_codes.hash_code(jwt_secret, invite_code_norm),
+                        time.time(),
+                    )
+                    if invite_code_norm
+                    else None
+                )
+                if redeemed is None:
+                    return {"success": False, "error": "invalid_invite_code"}
+
+            def _rollback_ext_invite():
+                nonlocal redeemed
+                item, redeemed = redeemed, None
+                if item is not None:
+                    try:
+                        invite_cursor.release(item[0])
+                    except Exception as error:
+                        app.logger.warning("Failed to roll back external invite redemption: %s", error)
+
+            created_uid = None
+            try:
+                created_uid = auto_create_external_user(payload, sub)
+                if created_uid is None:
+                    _rollback_ext_invite()
                     return {"error": "conflict"}
-                uid = existing_uid
+                # 建号后绑定；失败说明并发请求刚绑定同一身份，回滚本次建号与核销
+                if not user_cursor.bind_identity(iss, sub, created_uid):
+                    existing_uid = user_cursor.get_identity_uid(iss, sub)
+                    user_cursor.delete_user(created_uid)
+                    created_uid = None
+                    _rollback_ext_invite()
+                    if existing_uid is None:
+                        return {"error": "conflict"}
+                    uid = existing_uid
+                else:
+                    uid = created_uid
+                    created_uid = None
+                    if redeemed is not None and redeemed[8] is not None:
+                        _join_invite_bound_group(uid, redeemed[8])
+            except Exception:
+                if created_uid is not None:
+                    try:
+                        user_cursor.delete_user(created_uid)
+                    except Exception:
+                        pass
+                _rollback_ext_invite()
+                raise
         row = user_cursor.uid_query(uid)
         if not row:
             return {"error": "external_token_invalid"}
@@ -2652,10 +2724,26 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             invite_code_norm = invite_codes.normalize_code(raw_invite)
         is_captcha = cfg.get("captcha", False)
         is_email_activate = cfg.get("email_activate", "")
-        if (not isinstance(username, str) or len(username) < int(cfg.get("min_username_length", 4))
+        min_uname_len = int(cfg.get("min_username_length", 4))
+        if (not isinstance(username, str)
+                or len(username) < min_uname_len
+                or len(username) > 20
+                or " " in username
                 or not password_allowed(password, cfg)):
             return bool_res()[False]
-        
+
+        email = None
+        if "email" in req.keys():
+            email = req["email"]
+        if email is not None and not isinstance(email, str):
+            return bool_res()[False]
+        if is_email_activate and not email:
+            return bool_res()[False]
+        if not user_cursor.validate_username(username):
+            return bool_res()[False]
+        if email and not user_cursor.validate_email(email):
+            return bool_res()[False]
+
         if is_captcha:
             provider = cfg.get("captcha_provider", "image")
             if captcha_service.is_third_party(provider):
@@ -2669,13 +2757,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if not captcha_ok:
                     # 验证码错误/过期/已消费：该 stamp 已被作废，客户端需刷新后重试
                     return {"error": "captcha_invalid"}
-        
-        email = None
-        if "email" in req.keys():
-            email = req["email"] 
-        
-        if is_email_activate and not email:
-            return bool_res()[False]
+
         redeemed = None
         if registration_mode == "invite":
             redeemed = invite_cursor.redeem(
@@ -2685,11 +2767,13 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 return {"success": False, "error": "invalid_invite_code"}
 
         def _rollback_invite():
-            if redeemed is not None:
+            nonlocal redeemed
+            item, redeemed = redeemed, None
+            if item is not None:
                 try:
-                    invite_cursor.release(redeemed[0])
+                    invite_cursor.release(item[0])
                 except Exception as error:
-                    print("[WARN] 邀请码回滚失败: {}".format(error))
+                    app.logger.warning("Failed to roll back invite code redemption: %s", error)
 
         try:
             return _finish_register(
@@ -2704,26 +2788,49 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if not succeeded:
             rollback_invite()
             return bool_res()[False]
-        target_uid = user_cursor.username_query(username)[0][0]
-        if is_email_activate and not register_tool.email_code_async(
-                cfg["email_activate"], port_api, email, cfg["email_password"],
-                locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
-            user_cursor.delete_user(target_uid)
+        target_uid = None
+        try:
+            target_uid = user_cursor.username_query(username)[0][0]
+            if is_email_activate and not register_tool.email_code_async(
+                    cfg["email_activate"], port_api, email, cfg["email_password"],
+                    locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
+                user_cursor.delete_user(target_uid)
+                rollback_invite()
+                return bool_res()[False]
+            if not ensure_notification_table(target_uid):
+                user_cursor.delete_user(target_uid)
+                rollback_invite()
+                return bool_res()[False]
+            apply_default_join_targets(target_uid, cfg)
+            if redeemed is not None and redeemed[8] is not None:
+                if is_email_activate:
+                    invite_cursor.defer_bound_group(target_uid, redeemed[8])
+                else:
+                    _join_invite_bound_group(target_uid, redeemed[8])
+            return bool_res()[True]
+        except Exception:
+            if target_uid is None:
+                try:
+                    rows = user_cursor.query(
+                        "SELECT uid FROM users WHERE username = ? COLLATE NOCASE",
+                        (username,),
+                    )
+                    if rows:
+                        target_uid = rows[0][0]
+                except Exception:
+                    target_uid = None
+            if target_uid is not None:
+                try:
+                    if invite_cursor is not None:
+                        invite_cursor.pop_pending_bound_group(target_uid)
+                except Exception:
+                    pass
+                try:
+                    user_cursor.delete_user(target_uid)
+                except Exception:
+                    pass
             rollback_invite()
-            return bool_res()[False]
-        if not ensure_notification_table(target_uid):
-            user_cursor.delete_user(target_uid)
-            rollback_invite()
-            return bool_res()[False]
-        apply_default_join_targets(target_uid, cfg)
-        if redeemed is not None and redeemed[8] is not None:
-            # 邀请码绑定群：注册成功后自动入群（群不存在时不阻塞注册）
-            try:
-                if group_cursor.query_gid(redeemed[8]):
-                    group_cursor.add_member(redeemed[8], target_uid)
-            except Exception as error:
-                print("[WARN] 邀请码绑定群 {} 入群失败: {}".format(redeemed[8], error))
-        return bool_res()[True]
+            raise
 
     @api("/auth/activate", methods=["POST"])
     def activate(req):
@@ -2738,11 +2845,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if not register_tool.verify_email(port_api, email, activate_code, locks['activate'],
                                           uid=uid, purpose="activate"):
             return bool_res()[False]
-        activated = bool_res()[user_cursor.activate_pending(uid, email)]
-        if activated:
+        did_activate = user_cursor.activate_pending(uid, email)
+        if did_activate:
             register_tool.consume_email_code(port_api, email, activate_code, locks['activate'],
                                              uid=uid, purpose="activate")
-        return activated
+            if invite_cursor is not None:
+                pending_gid = invite_cursor.pop_pending_bound_group(uid)
+                if pending_gid is not None:
+                    _join_invite_bound_group(uid, pending_gid)
+        return bool_res()[did_activate]
 
     @api("/auth/resend_activation", methods=["POST"], resolve_identity=False)
     def resend_activation(req):
@@ -3453,30 +3564,39 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["media_features"] = req["media_features"]
 
+            pending_features = None
             if "features" in req:
                 try:
-                    updates["features"] = merge_features(
-                        read_config().get("features"), req["features"]
-                    )
+                    merge_features({}, req["features"])
+                    pending_features = req["features"]
                 except ValueError:
                     return json.dumps({"success": False, "error": "invalid_request"})
 
-            if not updates:
+            if not updates and pending_features is None:
                 return json.dumps({"success": False, "error": "invalid_request"})
 
             def _apply(current):
                 current.update(updates)
+                if pending_features is not None:
+                    current["features"] = merge_features(
+                        current.get("features"), pending_features
+                    )
             cfg = update_config(_apply)
             # 重新加载 ws
             if "reverse_proxy_enabled" in updates or "proxy_count" in updates:
                 apply_proxy_fix(cfg)
             return json.dumps(serialize_server_settings(cfg, include_manage=True), ensure_ascii=False)
+        except (TypeError, ValueError):
+            return json.dumps({"success": False, "error": "invalid_request"})
         except Exception:
+            app.logger.exception("Failed to update server settings")
             return json.dumps({"success": False, "error": "unavailable"})
 
     # ---- 邀请码管理（仅 root）----
     INVITE_NOTE_MAX = 200
     INVITE_MAX_USES_LIMIT = 1000000
+    INVITE_MAX_TTL_SECONDS = 10 * 365 * 86400
+    INVITE_MAX_INT = 1 << 62
 
     def _invite_secret():
         return jwt_secret
@@ -3485,7 +3605,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         # row 列顺序见 InviteDb.COLUMNS
         if row[10]:
             return "revoked"
-        if row[5] is not None and row[5] <= now:
+        if row[5] is not None and (not math.isfinite(row[5]) or row[5] <= now):
             return "expired"
         if row[7] >= row[6]:
             return "exhausted"
@@ -3493,12 +3613,13 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _invite_public(row, now):
         """列表/详情只暴露前缀与使用情况，绝不包含 code_hash 与明文。"""
+        expires_val = row[5] if (row[5] is None or math.isfinite(row[5])) else None
         return {
             "id": row[0],
             "code_prefix": row[2],
             "created_by": row[3],
             "created_at": row[4],
-            "expires_at": row[5],
+            "expires_at": expires_val,
             "max_uses": row[6],
             "used_count": row[7],
             "bound_gid": row[8],
@@ -3509,38 +3630,48 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _invite_root(req):
         if invite_cursor is None:
-            return None
+            return None, {"success": False, "error": "unavailable"}
+        if req.get("uid") is None:
+            return None, {"success": False, "error": "not_authenticated"}
         try:
-            return verify_root(req["uid"], req["password"])
+            operator = verify_root(req["uid"], req.get("password"))
         except Exception:
-            return None
+            operator = None
+        if operator is None:
+            return None, {"success": False, "error": "forbidden"}
+        return operator, None
 
     @api("/admin/invite_codes/create", methods=["POST"])
     def invite_codes_create(req):
-        operator = _invite_root(req)
-        if operator is None:
-            return {"success": False, "error": "forbidden"}
+        operator, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         now = time.time()
         try:
             max_uses = req.get("max_uses", 1)
             if isinstance(max_uses, bool) or not isinstance(max_uses, int) \
                     or not (1 <= max_uses <= INVITE_MAX_USES_LIMIT):
                 raise ValueError("max_uses")
+            if req.get("expires_in_seconds") is not None and req.get("expires_at") is not None:
+                raise ValueError("conflicting_expiry")
             expires_at = None
             if req.get("expires_in_seconds") is not None:
                 ttl = req["expires_in_seconds"]
-                if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
+                if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
+                        or not math.isfinite(ttl) or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_in_seconds")
                 expires_at = now + float(ttl)
             elif req.get("expires_at") is not None:
-                expires_at = req["expires_at"]
-                if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) \
-                        or expires_at <= now:
+                raw_exp = req["expires_at"]
+                if isinstance(raw_exp, bool) or not isinstance(raw_exp, (int, float)) \
+                        or not math.isfinite(raw_exp) \
+                        or not (now < raw_exp <= now + INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_at")
-                expires_at = float(expires_at)
+                expires_at = float(raw_exp)
             bound_gid = req.get("bound_gid")
             if bound_gid is not None:
                 if isinstance(bound_gid, bool) or not isinstance(bound_gid, int) \
+                        or not (0 <= bound_gid <= INVITE_MAX_INT) \
                         or not group_cursor.query_gid(bound_gid):
                     raise ValueError("bound_gid")
             note = req.get("note", "")
@@ -3572,12 +3703,17 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     @api("/admin/invite_codes/list", methods=["POST"])
     def invite_codes_list(req):
-        if _invite_root(req) is None:
-            return {"success": False, "error": "forbidden"}
+        _, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         try:
-            offset = int(req.get("offset", 0))
-            limit = int(req.get("limit", 50))
-            if offset < 0 or not (1 <= limit <= 200):
+            raw_offset = req.get("offset", 0)
+            raw_limit = req.get("limit", 50)
+            if isinstance(raw_offset, (bool, float)) or isinstance(raw_limit, (bool, float)):
+                raise ValueError
+            offset = int(raw_offset)
+            limit = int(raw_limit)
+            if not (0 <= offset <= INVITE_MAX_INT) or not (1 <= limit <= 200):
                 raise ValueError
         except (TypeError, ValueError):
             return {"success": False, "error": "invalid_request"}
@@ -3588,10 +3724,12 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     @api("/admin/invite_codes/revoke", methods=["POST"])
     def invite_codes_revoke(req):
-        if _invite_root(req) is None:
-            return {"success": False, "error": "forbidden"}
+        _, auth_err = _invite_root(req)
+        if auth_err is not None:
+            return auth_err
         invite_id = req.get("id")
-        if isinstance(invite_id, bool) or not isinstance(invite_id, int):
+        if isinstance(invite_id, bool) or not isinstance(invite_id, int) \
+                or not (1 <= invite_id <= INVITE_MAX_INT):
             return {"success": False, "error": "invalid_request"}
         if not invite_cursor.revoke(invite_id):
             return {"success": False, "error": "not_found"}
@@ -3852,7 +3990,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             {"uid": row[0], "username": row[1]} for row in rows if row[0] != uid
         ], ensure_ascii=False)
 
-    _info_cache = {"ts": 0.0, "mtime": None, "body": None}
+    _info_cache = [(0.0, None, None)]
 
     @app.route("/info")
     def info():
@@ -3862,16 +4000,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             mtime = os.path.getmtime(cfg_path)
         except OSError:
             mtime = None
+        cached_ts, cached_mtime, cached_body = _info_cache[0]
         if (
-            _info_cache["body"] is None
-            or (now - _info_cache["ts"]) >= 2.0
-            or (mtime is not None and _info_cache["mtime"] != mtime)
+            cached_body is None
+            or (now - cached_ts) >= 2.0
+            or (mtime is not None and cached_mtime != mtime)
         ):
-            _info_cache["body"] = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
-            _info_cache["ts"] = now
-            _info_cache["mtime"] = mtime
+            cached_body = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
+            _info_cache[0] = (now, mtime, cached_body)
         return Response(
-            _info_cache["body"],
+            cached_body,
             status=200,
             mimetype="application/json",
             headers={"Cache-Control": "public, max-age=2"},
@@ -6267,7 +6405,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return {"success": False, "error": "forbidden"}
         min_len = cfg.get("min_group_name_length", 1)
         max_len = cfg.get("max_group_name_length", 50)
-        if not isinstance(groupname, str) or not (min_len <= len(groupname.strip()) <= max_len):
+        if not isinstance(groupname, str):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        groupname = groupname.strip()
+        if not (min_len <= len(groupname) <= max_len):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        if not isinstance(introduction, str) or not isinstance(enter_hint, str):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        max_intro_len = cfg.get("max_introduction_length", 500)
+        if max_intro_len != -1 and (len(introduction) > max_intro_len or len(enter_hint) > max_intro_len):
             return json.dumps({"success": False, "error": "invalid_request"})
         gid = group_cursor.create_group(uid, groupname, enter_hint, introduction,
                                         allow_direct_join=allow_direct_join,

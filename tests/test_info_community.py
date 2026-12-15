@@ -29,10 +29,18 @@ def test_info_reflects_updated_settings(h):
 
 def test_invalid_stored_values_fall_back_to_defaults(h):
     h.config_path.write_text(
-        '{"transport_encryption_mode":"optional","community_mode":"x","group_create_policy":7}',
+        '{"transport_encryption_mode":"optional","community_mode":"x","group_create_policy":7,"groups_limit":"bad"}',
         encoding="utf-8")
     community = _info(h)["community"]
-    assert community["mode"] == "multi" and community["group_create_policy"] == "everyone"
+    assert community == {"mode": "multi", "group_create_policy": "everyone", "groups_limit": 30}
+
+
+def test_single_mode_publishes_effective_admin_only_policy(h):
+    h.config_path.write_text(
+        '{"transport_encryption_mode":"optional","community_mode":"single"}',
+        encoding="utf-8")
+    community = _info(h)["community"]
+    assert community == {"mode": "single", "group_create_policy": "admin_only", "groups_limit": 30}
 
 
 def test_root_settings_response_contains_community(h):
