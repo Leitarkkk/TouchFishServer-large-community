@@ -452,8 +452,10 @@ class MySQLDialect(SQLDialect):
         # DDL: strip COLLATE NOCASE (MySQL default collation is case-insensitive)
         sql = re.sub(r'\s+COLLATE\s+NOCASE\b', '', sql, flags=re.IGNORECASE)
 
-        # Fix typo TEXT REAL → REAL
+        # Fix typo TEXT REAL → REAL, then explicitly bind REAL to 8-byte DOUBLE
+        # so MySQL REAL_AS_FLOAT mode never truncates Unix timestamps to 4-byte float.
         sql = re.sub(r'\bTEXT\s+REAL\b', 'REAL', sql, flags=re.IGNORECASE)
+        sql = re.sub(r'\bREAL\b', 'DOUBLE', sql, flags=re.IGNORECASE)
 
         # CREATE [UNIQUE] INDEX IF NOT EXISTS → strip IF NOT EXISTS (MySQL < 8.0.29)
         sql = re.sub(

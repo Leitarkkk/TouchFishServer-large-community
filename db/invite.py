@@ -17,7 +17,7 @@ class InviteDb(Db):
         self.execute("""
 CREATE TABLE IF NOT EXISTS invite_codes (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    code_hash   TEXT    NOT NULL,
+    code_hash   TEXT    NOT NULL UNIQUE,
     code_prefix TEXT    NOT NULL,
     created_by  INTEGER NOT NULL,
     created_at  REAL    NOT NULL,
@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS invite_codes (
     used_count  INTEGER NOT NULL DEFAULT 0,
     bound_gid   INTEGER,
     note        TEXT,
-    revoked     INTEGER NOT NULL DEFAULT 0
+    revoked     INTEGER NOT NULL DEFAULT 0,
+    CHECK (max_uses >= 1 AND used_count >= 0 AND used_count <= max_uses)
 )
 """)
         self.execute(

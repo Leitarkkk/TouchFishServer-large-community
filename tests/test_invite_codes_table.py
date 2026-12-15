@@ -70,10 +70,12 @@ def test_ddl_translates_for_mysql_and_postgres(dialect_cls):
     assert "INVITE_CODES" in create
     if dialect_cls is MySQLDialect:
         assert "AUTO_INCREMENT" in create
+        assert "VARCHAR(255)" in create
+        assert "DOUBLE" in create
         assert "UNIQUE INDEX" in translated[1].upper()
-        assert "(191)" in translated[1]  # TEXT 列做索引需要前缀长度
     else:
         assert "SERIAL" in create or "GENERATED" in create
+        assert "DOUBLE PRECISION" in create
         assert "UNIQUE INDEX" in translated[1].upper()
 
 
