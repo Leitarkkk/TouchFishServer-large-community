@@ -42,7 +42,8 @@ from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
-from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC
+from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC, get_settings_spec
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -306,41 +307,38 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
             return False, {"error": "token_expired"}
 
+        def _resolve_legacy_credentials(raw_uid, raw_pwd):
+            cfg = read_config()
+            if not cfg.get("legacy_auth_enabled", True):
+                return False, {"error": "auth_failed"}
+            client_ip = flask_request.remote_addr or "127.0.0.1"
+            blocked, existing_uid = _check_http_login_fail(client_ip, raw_uid, cfg)
+            if blocked:
+                return False, {"error": "rate_limited"}
+            if not user_cursor.verify_user(raw_uid, raw_pwd):
+                _record_http_login_fail(client_ip, existing_uid)
+                return False, {"error": "auth_failed"}
+            _clear_http_login_fail(client_ip, existing_uid)
+            row = user_cursor.uid_query(raw_uid)
+            if not row:
+                return False, {"error": "auth_failed"}
+            rejected = _legacy_account_rejection(raw_uid, row)
+            if rejected is not None:
+                return False, rejected
+            identity = {"uid": int(raw_uid), "stat": row[0][4]}
+            flask_g.auth_identity = identity
+            return True, (identity, True)
+
         uid = content.get("uid")
         pwd = content.get("password")
         if uid is None or pwd is None:
             return True, (None, False)
         if content.get("jwt"):
             if not content.get("token"):
-                if not read_config().get("legacy_auth_enabled", True):
-                    return False, {"error": "auth_failed"}
-                # 旧版认证
-                if not user_cursor.verify_user(uid, pwd):
-                    return False, {"error": "auth_failed"}
-                row = user_cursor.uid_query(uid)
-                if not row:
-                    return False, {"error": "auth_failed"}
-                rejected = _legacy_account_rejection(uid, row)
-                if rejected is not None:
-                    return False, rejected
-                identity = {"uid": int(uid), "stat": row[0][4]}
-                flask_g.auth_identity = identity
-                return True, (identity, True)
+                return _resolve_legacy_credentials(uid, pwd)
             # 带 token
             return True, (None, False)
-        if not read_config().get("legacy_auth_enabled", True):
-            return False, {"error": "auth_failed"}
-        if not user_cursor.verify_user(uid, pwd):
-            return False, {"error": "auth_failed"}
-        row = user_cursor.uid_query(uid)
-        if not row:
-            return False, {"error": "auth_failed"}
-        rejected = _legacy_account_rejection(uid, row)
-        if rejected is not None:
-            return False, rejected
-        identity = {"uid": int(uid), "stat": row[0][4]}
-        flask_g.auth_identity = identity
-        return True, (identity, True)
+        return _resolve_legacy_credentials(uid, pwd)
 
     def _legacy_account_rejection(uid, row):
         """legacy（uid+password）路径的账号状态拦截。
@@ -1028,7 +1026,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         }
         if include_manage:
             ret["rate_limits"] = cfg.get("rate_limits", {})
-            ret["settings_spec"] = SETTINGS_SPEC
+            ret["settings_spec"] = get_settings_spec()
             ret["file_download_mode"] = oss_store.get_download_mode(port_api, cfg)
             if cfg.get("email_activate"):
                 ret["verify_email"] = cfg.get("email_activate")
@@ -1086,9 +1084,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 print("[WARN] default join {} 失败: {}".format(target, e))
 
     def parse_int_setting(value, minimum=0, allow_unlimited=False):
-        if isinstance(value, bool):
-            raise ValueError("bool is not a valid integer setting")
+        if isinstance(value, (bool, float)):
+            raise ValueError("bool or float is not a valid integer setting")
         parsed = int(value)
+        if parsed > (1 << 62):
+            raise ValueError("setting exceeds maximum integer bound")
         if allow_unlimited and parsed == -1:
             return parsed
         if parsed < minimum:
@@ -3266,6 +3266,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["allow_register"] = req["allow_register"]
 
+            if "community_mode" in req:
+                if req["community_mode"] not in COMMUNITY_MODES:
+                    return json.dumps({"success": False, "error": "invalid_request"})
+                updates["community_mode"] = req["community_mode"]
+
+            if "group_create_policy" in req:
+                if req["group_create_policy"] not in GROUP_CREATE_POLICIES:
+                    return json.dumps({"success": False, "error": "invalid_request"})
+                updates["group_create_policy"] = req["group_create_policy"]
+
             if "external_auth_url" in req:
                 value = req["external_auth_url"]
                 if not isinstance(value, str):
@@ -3386,25 +3396,32 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["media_features"] = req["media_features"]
 
+            pending_features = None
             if "features" in req:
                 try:
-                    updates["features"] = merge_features(
-                        read_config().get("features"), req["features"]
-                    )
+                    merge_features({}, req["features"])
+                    pending_features = req["features"]
                 except ValueError:
                     return json.dumps({"success": False, "error": "invalid_request"})
 
-            if not updates:
+            if not updates and pending_features is None:
                 return json.dumps({"success": False, "error": "invalid_request"})
 
             def _apply(current):
                 current.update(updates)
+                if pending_features is not None:
+                    current["features"] = merge_features(
+                        current.get("features"), pending_features
+                    )
             cfg = update_config(_apply)
             # 重新加载 ws
             if "reverse_proxy_enabled" in updates or "proxy_count" in updates:
                 apply_proxy_fix(cfg)
             return json.dumps(serialize_server_settings(cfg, include_manage=True), ensure_ascii=False)
+        except (TypeError, ValueError):
+            return json.dumps({"success": False, "error": "invalid_request"})
         except Exception:
+            app.logger.exception("Failed to update server settings")
             return json.dumps({"success": False, "error": "unavailable"})
 
     @api("/auth/manage/signing_keys/list", methods=["POST"])
