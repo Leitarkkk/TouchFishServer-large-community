@@ -6094,9 +6094,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if user_stat in _BLOCKED_STATS:
             return json.dumps({"success": False, "error": "banned"})
         cfg = read_config()
+        policy = effective_group_create_policy(cfg)
+        if policy == "disabled":
+            return {"success": False, "error": "group_create_disabled"}
+        if policy == "admin_only" and user_stat not in manager_auths:
+            return {"success": False, "error": "forbidden"}
         min_len = cfg.get("min_group_name_length", 1)
         max_len = cfg.get("max_group_name_length", 50)
-        if not isinstance(groupname, str) or not (min_len <= len(groupname.strip()) <= max_len):
+        if not isinstance(groupname, str):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        groupname = groupname.strip()
+        if not (min_len <= len(groupname) <= max_len):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        if not isinstance(introduction, str) or not isinstance(enter_hint, str):
+            return json.dumps({"success": False, "error": "invalid_request"})
+        max_intro_len = cfg.get("max_introduction_length", 500)
+        if max_intro_len != -1 and (len(introduction) > max_intro_len or len(enter_hint) > max_intro_len):
             return json.dumps({"success": False, "error": "invalid_request"})
         gid = group_cursor.create_group(uid, groupname, enter_hint, introduction,
                                         allow_direct_join=allow_direct_join,
