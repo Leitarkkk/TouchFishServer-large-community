@@ -1,12 +1,18 @@
+import copy
 import re
 
 
 DEFAULT_MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 256
 
 
 def password_allowed(password, cfg):
-    minimum = int(cfg.get("min_password_length", DEFAULT_MIN_PASSWORD_LENGTH))
-    return isinstance(password, str) and len(password) >= max(1, minimum)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    try:
+        minimum = int(cfg.get("min_password_length", DEFAULT_MIN_PASSWORD_LENGTH))
+    except (TypeError, ValueError):
+        minimum = DEFAULT_MIN_PASSWORD_LENGTH
+    return isinstance(password, str) and max(1, minimum) <= len(password) <= MAX_PASSWORD_LENGTH
 
 
 # 服务器功能开关
@@ -117,71 +123,101 @@ def normalize_group_create_policy(value):
 
 def effective_group_create_policy(cfg):
     """single 模式按 admin_only 执行，除非已被 disabled。"""
+    cfg = cfg if isinstance(cfg, dict) else {}
     policy = normalize_group_create_policy(cfg.get("group_create_policy"))
     if normalize_community_mode(cfg.get("community_mode")) == "single" and policy == "everyone":
         return "admin_only"
     return policy
 
 
+def normalize_groups_limit(value, default=30):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    if value == -1 or (1 <= value <= (1 << 62)):
+        return value
+    return default
+
+
 # ---- legal 合规信息（TF-009）：不预置任何备案号，缺省全空 ----
 LEGAL_FIELDS = ("icp_number", "icp_url", "police_number", "police_url",
                 "company_name", "privacy_url", "terms_url")
 _PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼"
-ICP_RE = re.compile(r"^[{}]ICP备\d{{8,10}}号(-\d{{1,4}})?$".format(_PROVINCES))
-POLICE_RE = re.compile(r"^[{}]公网安备\d{{12,14}}号$".format(_PROVINCES))
+ICP_RE = re.compile(r"^[{}]ICP备[0-9]{{8,10}}号(-[0-9]{{1,4}}[A-Za-z]?)?\Z".format(_PROVINCES))
+POLICE_RE = re.compile(r"^[{}]公网安备 ?[0-9]{{12,14}}号\Z".format(_PROVINCES))
 LEGAL_MAX_LENGTH = 200
 _LEGAL_URL_FIELDS = ("icp_url", "police_url", "privacy_url", "terms_url")
+_UNSAFE_URL_CHARS = frozenset('<>"\'`\\')
 
 
 def default_legal():
     return {key: "" for key in LEGAL_FIELDS}
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7f for c in value)
+
+
 def _valid_http_url(value):
     from urllib.parse import urlsplit
+    if any(c.isspace() or c in _UNSAFE_URL_CHARS for c in value) or _has_control_chars(value):
+        return False
     try:
         parts = urlsplit(value)
+        _ = parts.port
     except ValueError:
         return False
-    return parts.scheme in ("http", "https") and bool(parts.netloc) and not any(c.isspace() for c in value)
+    hostname = parts.hostname
+    if parts.scheme not in ("http", "https") or not hostname:
+        return False
+    if any(c in _UNSAFE_URL_CHARS or c in "/@ " for c in hostname):
+        return False
+    return True
+
+
+def _validate_single_legal_field(key, value):
+    if key not in LEGAL_FIELDS:
+        raise ValueError("unknown legal field")
+    if not isinstance(value, str):
+        raise ValueError("legal values must be strings")
+    value = value.strip()
+    if len(value) > LEGAL_MAX_LENGTH:
+        raise ValueError("legal value too long")
+    if _has_control_chars(value):
+        raise ValueError("legal value contains control characters")
+    if value:
+        if key == "icp_number" and not ICP_RE.match(value):
+            raise ValueError("invalid icp_number")
+        if key == "police_number" and not POLICE_RE.match(value):
+            raise ValueError("invalid police_number")
+        if key in _LEGAL_URL_FIELDS and not _valid_http_url(value):
+            raise ValueError("invalid url")
+        if key == "company_name" and any(c in "<>" for c in value):
+            raise ValueError("invalid company_name")
+    return value
+
+
+def normalize_legal(raw):
+    """读取侧：缺失/损坏/格式非法的值回落为空，不抛异常。"""
+    out = default_legal()
+    if isinstance(raw, dict):
+        for key in LEGAL_FIELDS:
+            candidate = raw.get(key)
+            if isinstance(candidate, str):
+                try:
+                    out[key] = _validate_single_legal_field(key, candidate)
+                except ValueError:
+                    out[key] = ""
+    return out
 
 
 def validate_legal(raw, current=None):
     """校验并合并 legal 配置，返回完整字典；非法抛 ValueError。空字符串表示清除。"""
     if not isinstance(raw, dict):
         raise ValueError("legal must be an object")
-    merged = default_legal()
-    if isinstance(current, dict):
-        for key in LEGAL_FIELDS:
-            if isinstance(current.get(key), str):
-                merged[key] = current[key]
+    merged = normalize_legal(current)
     for key, value in raw.items():
-        if key not in LEGAL_FIELDS:
-            raise ValueError("unknown legal field")
-        if not isinstance(value, str):
-            raise ValueError("legal values must be strings")
-        value = value.strip()
-        if len(value) > LEGAL_MAX_LENGTH:
-            raise ValueError("legal value too long")
-        if value:
-            if key == "icp_number" and not ICP_RE.match(value):
-                raise ValueError("invalid icp_number")
-            if key == "police_number" and not POLICE_RE.match(value):
-                raise ValueError("invalid police_number")
-            if key in _LEGAL_URL_FIELDS and not _valid_http_url(value):
-                raise ValueError("invalid url")
-        merged[key] = value
+        merged[key] = _validate_single_legal_field(key, value)
     return merged
-
-
-def normalize_legal(raw):
-    """读取侧：缺失/损坏的值回落为空，不抛异常。"""
-    out = default_legal()
-    if isinstance(raw, dict):
-        for key in LEGAL_FIELDS:
-            if isinstance(raw.get(key), str):
-                out[key] = raw[key]
-    return out
 
 
 # 注册模式：open=自助注册（旧行为）；invite=注册必须提供有效邀请码
@@ -257,6 +293,10 @@ SETTINGS_SPEC = [
     {"key": "platform_auth_shared_token", "type": "str", "default": "", "category": "security"},
     {"key": "features", "type": "object", "default": FEATURE_DEFAULTS, "category": "features"},
 ]
+
+
+def get_settings_spec():
+    return copy.deepcopy(SETTINGS_SPEC)
 
 
 def normalize_default_join_targets(raw):

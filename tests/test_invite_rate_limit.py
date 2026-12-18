@@ -53,4 +53,29 @@ def test_limit_zero_disables_and_is_root_configurable(h):
     for i in range(8):
         assert _reg(h, "user%d" % i, "BADCODE%03d" % i)["error"] == "INVALID_INVITE_CODE"
     bad = h.post("/auth/server_settings/update", {"uid": root[0], "password": root[1], "invite_fail_rate_limit": -1})
-    assert "error" in bad and h.config()["invite_fail_rate_limit"] == 0
+    assert bad["error"] == "VALIDATION_INVALID_REQUEST" and h.last_status == 400
+    assert h.config()["invite_fail_rate_limit"] == 0
+
+
+def test_ipv6_same_64_subnet_shares_rate_limit_bucket():
+    h = Harness({
+        "registration_mode": "invite",
+        "invite_fail_rate_limit": 3,
+        "reverse_proxy_enabled": True,
+    })
+    try:
+        for i in range(3):
+            res = h.post(
+                "/auth/register",
+                {"username": "v6user%d" % i, "password": "Passw0rd!x", "invite_code": "BADCODE%03d" % i},
+                headers={"X-Forwarded-For": "2001:db8:abcd:1234::%x" % (i + 1)},
+            )
+            assert h.last_status == 400 and res["error"] == "INVALID_INVITE_CODE"
+        blocked = h.post(
+            "/auth/register",
+            {"username": "v6user9", "password": "Passw0rd!x", "invite_code": "ZZZZZZZZZZ"},
+            headers={"X-Forwarded-For": "2001:db8:abcd:1234::ffff"},
+        )
+        assert h.last_status == 429 and blocked["error"] == "RATE_LIMITED"
+    finally:
+        h.close()

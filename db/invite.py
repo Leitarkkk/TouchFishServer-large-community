@@ -17,7 +17,7 @@ class InviteDb(Db):
         self.execute("""
 CREATE TABLE IF NOT EXISTS invite_codes (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    code_hash   TEXT    NOT NULL,
+    code_hash   TEXT    NOT NULL UNIQUE,
     code_prefix TEXT    NOT NULL,
     created_by  INTEGER NOT NULL,
     created_at  REAL    NOT NULL,
@@ -26,13 +26,20 @@ CREATE TABLE IF NOT EXISTS invite_codes (
     used_count  INTEGER NOT NULL DEFAULT 0,
     bound_gid   INTEGER,
     note        TEXT,
-    revoked     INTEGER NOT NULL DEFAULT 0
+    revoked     INTEGER NOT NULL DEFAULT 0,
+    CHECK (max_uses >= 1 AND used_count >= 0 AND used_count <= max_uses)
 )
 """)
         self.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_invite_codes_code_hash "
             "ON invite_codes (code_hash)"
         )
+        self.execute("""
+CREATE TABLE IF NOT EXISTS invite_pending_joins (
+    uid INTEGER PRIMARY KEY,
+    gid INTEGER NOT NULL
+)
+""")
 
     # 列顺序固定，新增列只能追加在末尾
     COLUMNS = (
@@ -74,10 +81,19 @@ CREATE TABLE IF NOT EXISTS invite_codes (
 
     def revoke(self, invite_id):
         """停用；返回是否存在（幂等）。后续核销都会检查 revoked=0，因此立即生效。"""
-        if self.get(invite_id) is None:
-            return False
-        self.execute("UPDATE invite_codes SET revoked = 1 WHERE id = ?", (int(invite_id),))
-        return True
+        target_id = int(invite_id)
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "SELECT 1 FROM invite_codes WHERE id = ?", (target_id,))
+                if self.cursor.fetchone() is None:
+                    self.conn.commit()
+                    return False
+                self.cursor.execute(
+                    "UPDATE invite_codes SET revoked = 1 WHERE id = ?", (target_id,))
+                self.conn.commit()
+                return True
+        return self._execute_with_retry(operation)
 
     def redeem(self, code_hash, now):
         """原子核销一次：单条 UPDATE ... WHERE used_count < max_uses，由数据库保证并发下不超发。
@@ -105,3 +121,31 @@ CREATE TABLE IF NOT EXISTS invite_codes (
         self.execute(
             "UPDATE invite_codes SET used_count = used_count - 1 "
             "WHERE id = ? AND used_count > 0", (int(invite_id),))
+
+    def defer_bound_group(self, uid: int, gid: int):
+        """待邮箱激活后自动入群的绑定群记录。"""
+        self.execute(
+            "INSERT OR REPLACE INTO invite_pending_joins (uid, gid) VALUES (?, ?)",
+            (int(uid), int(gid)),
+        )
+
+    def pop_pending_bound_group(self, uid: int):
+        """取出并删除待激活入群的群 ID；无记录返回 None。"""
+        target_uid = int(uid)
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "SELECT gid FROM invite_pending_joins WHERE uid = ?",
+                    (target_uid,),
+                )
+                row = self.cursor.fetchone()
+                if row is None:
+                    self.conn.commit()
+                    return None
+                self.cursor.execute(
+                    "DELETE FROM invite_pending_joins WHERE uid = ?",
+                    (target_uid,),
+                )
+                self.conn.commit()
+                return int(row[0])
+        return self._execute_with_retry(operation)

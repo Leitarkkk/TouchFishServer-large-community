@@ -26,19 +26,42 @@ def test_valid_values_accepted_and_merged():
     assert merged["company_name"] == "新名字" and merged["icp_number"] == VALID["icp_number"]
     cleared = cu.validate_legal({"icp_number": ""}, VALID)
     assert cleared["icp_number"] == ""
+    spaced_police = cu.validate_legal({"police_number": "京公网安备 11010502012345号"})
+    assert spaced_police["police_number"] == "京公网安备 11010502012345号"
+    alpha_icp = cu.validate_legal({"icp_number": "京ICP备2023012345号-2A"})
+    assert alpha_icp["icp_number"] == "京ICP备2023012345号-2A"
 
 
 @pytest.mark.parametrize("field,value", [
     ("icp_number", "ICP备12345678号"), ("icp_number", "京ICP备123号"), ("icp_number", "京ICP备12345678"),
-    ("icp_number", "abcICP备12345678号"), ("police_number", "京公网安备123号"),
+    ("icp_number", "abcICP备12345678号"), ("icp_number", "京ICP备１２３４５６７８号"),
+    ("police_number", "京公网安备123号"), ("police_number", "京公网安备１１０１０５０２０１２３４５号"),
     ("police_number", "公网安备11010502012345号"),
     ("icp_url", "javascript:alert(1)"), ("privacy_url", "ftp://example.com/x"),
     ("terms_url", "//example.com"), ("terms_url", "https://"), ("terms_url", "http://a b.com"),
+    ("terms_url", 'https://example.com/"onload="alert(1)'),
+    ("terms_url", "http://@"), ("terms_url", "https://<script>"),
+    ("terms_url", "http://example.com:99999"),
     ("company_name", "x" * 201), ("company_name", 5), ("icp_number", None),
+    ("company_name", "<script>alert(1)</script>"), ("company_name", "bad\x00name"),
 ])
 def test_invalid_values_rejected(field, value):
     with pytest.raises(ValueError):
         cu.validate_legal({field: value})
+
+
+def test_normalize_legal_scrubs_tampered_config_values():
+    tampered = {
+        "icp_number": "bad-icp",
+        "privacy_url": "javascript:alert(1)",
+        "terms_url": 'https://example.com/"onclick="alert(1)',
+        "company_name": "合法公司名称",
+    }
+    cleaned = cu.normalize_legal(tampered)
+    assert cleaned["icp_number"] == ""
+    assert cleaned["privacy_url"] == ""
+    assert cleaned["terms_url"] == ""
+    assert cleaned["company_name"] == "合法公司名称"
 
 
 def test_unknown_field_and_non_object_rejected():
