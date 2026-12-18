@@ -43,7 +43,7 @@ from mention_utils import resolve_mentioned_uids, should_alert
 import time
 import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC, get_settings_spec
-from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES
+from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy, normalize_groups_limit
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -966,7 +966,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             "captcha_site_key" : cfg.get("captcha_site_key", ""),
             "file_last_time" : cfg.get("file_last_time", 72),
             "media_features" : bool(cfg.get("media_features", True)),
-            "groups_limit" : cfg.get("groups_limit", 30),
+            "groups_limit" : normalize_groups_limit(cfg.get("groups_limit", 30)),
             "single_group_max_people" : cfg.get("single_group_max_people", 200),
             "max_file_size" : cfg.get("max_file_size", -1),
             "max_avatar_size" : cfg.get("max_avatar_size", cfg.get("max_file_size", -1)),
@@ -1017,6 +1017,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 cfg.get("external_auth_url") if isinstance(cfg.get("external_auth_url"), str) else ""
             ),
             "allow_register" : bool(cfg.get("allow_register", True)),
+            "community" : {
+                "mode" : normalize_community_mode(cfg.get("community_mode")),
+                "group_create_policy" : effective_group_create_policy(cfg),
+                "groups_limit" : normalize_groups_limit(cfg.get("groups_limit", 30))
+            },
             "default_asset_urls" : {
                 "logo" : "/avatar/get_logo",
                 "forum" : "/avatar/get_default/forum",
@@ -1025,6 +1030,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             }
         }
         if include_manage:
+            ret["community_mode"] = normalize_community_mode(cfg.get("community_mode"))
+            ret["group_create_policy"] = normalize_group_create_policy(cfg.get("group_create_policy"))
             ret["rate_limits"] = cfg.get("rate_limits", {})
             ret["settings_spec"] = get_settings_spec()
             ret["file_download_mode"] = oss_store.get_download_mode(port_api, cfg)
@@ -3679,7 +3686,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             {"uid": row[0], "username": row[1]} for row in rows if row[0] != uid
         ], ensure_ascii=False)
 
-    _info_cache = {"ts": 0.0, "mtime": None, "body": None}
+    _info_cache = [(0.0, None, None)]
 
     @app.route("/info")
     def info():
@@ -3689,16 +3696,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             mtime = os.path.getmtime(cfg_path)
         except OSError:
             mtime = None
+        cached_ts, cached_mtime, cached_body = _info_cache[0]
         if (
-            _info_cache["body"] is None
-            or (now - _info_cache["ts"]) >= 2.0
-            or (mtime is not None and _info_cache["mtime"] != mtime)
+            cached_body is None
+            or (now - cached_ts) >= 2.0
+            or (mtime is not None and cached_mtime != mtime)
         ):
-            _info_cache["body"] = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
-            _info_cache["ts"] = now
-            _info_cache["mtime"] = mtime
+            cached_body = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
+            _info_cache[0] = (now, mtime, cached_body)
         return Response(
-            _info_cache["body"],
+            cached_body,
             status=200,
             mimetype="application/json",
             headers={"Cache-Control": "public, max-age=2"},
