@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS invite_codes (
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_invite_codes_code_hash "
             "ON invite_codes (code_hash)"
         )
+        self.execute("""
+CREATE TABLE IF NOT EXISTS invite_pending_joins (
+    uid INTEGER PRIMARY KEY,
+    gid INTEGER NOT NULL
+)
+""")
 
     # 列顺序固定，新增列只能追加在末尾
     COLUMNS = (
@@ -87,4 +93,59 @@ CREATE TABLE IF NOT EXISTS invite_codes (
                     "UPDATE invite_codes SET revoked = 1 WHERE id = ?", (target_id,))
                 self.conn.commit()
                 return True
+        return self._execute_with_retry(operation)
+
+    def redeem(self, code_hash, now):
+        """原子核销一次：单条 UPDATE ... WHERE used_count < max_uses，由数据库保证并发下不超发。
+
+        成功返回邀请码行（used_count 已自增）；不存在/已停用/已过期/已用尽 统一返回 None。
+        不使用自动重试模式下的模糊错误，避免重复自增。
+        """
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "UPDATE invite_codes SET used_count = used_count + 1 "
+                    "WHERE code_hash = ? AND revoked = 0 AND used_count < max_uses "
+                    "AND (expires_at IS NULL OR expires_at > ?)",
+                    (code_hash, float(now)),
+                )
+                affected = self.cursor.rowcount
+                self.conn.commit()
+                return affected
+        if self._execute_with_retry(operation, ambiguous_is_fatal=True) != 1:
+            return None
+        return self.get_by_hash(code_hash)
+
+    def release(self, invite_id):
+        """注册失败回滚一次核销（used_count 不会低于 0）。"""
+        self.execute(
+            "UPDATE invite_codes SET used_count = used_count - 1 "
+            "WHERE id = ? AND used_count > 0", (int(invite_id),))
+
+    def defer_bound_group(self, uid: int, gid: int):
+        """待邮箱激活后自动入群的绑定群记录。"""
+        self.execute(
+            "INSERT OR REPLACE INTO invite_pending_joins (uid, gid) VALUES (?, ?)",
+            (int(uid), int(gid)),
+        )
+
+    def pop_pending_bound_group(self, uid: int):
+        """取出并删除待激活入群的群 ID；无记录返回 None。"""
+        target_uid = int(uid)
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "SELECT gid FROM invite_pending_joins WHERE uid = ?",
+                    (target_uid,),
+                )
+                row = self.cursor.fetchone()
+                if row is None:
+                    self.conn.commit()
+                    return None
+                self.cursor.execute(
+                    "DELETE FROM invite_pending_joins WHERE uid = ?",
+                    (target_uid,),
+                )
+                self.conn.commit()
+                return int(row[0])
         return self._execute_with_retry(operation)
