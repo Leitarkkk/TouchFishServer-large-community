@@ -511,6 +511,85 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         with _login_fail_lock:
             _login_fail_buckets.pop((ip, int(existing_uid)), None)
 
+    # ---- 邀请码校验失败限速（按 IP / IPv6 /64，带并发预占与固定上限 LRU）----
+    _invite_fail_lock = threading.Lock()
+    _invite_fail_buckets = OrderedDict()
+    _invite_inflight = {}
+    _INVITE_FAIL_WINDOW = 300.0
+    _INVITE_FAIL_MAX_BUCKETS = 16384
+
+    def _normalize_invite_rate_key(ip) -> str:
+        raw = str(ip or "127.0.0.1").strip()
+        try:
+            addr = ipaddress.ip_address(raw)
+            if isinstance(addr, ipaddress.IPv6Address):
+                if addr.ipv4_mapped is not None:
+                    return str(addr.ipv4_mapped)
+                return str(ipaddress.IPv6Network((addr, 64), strict=False))
+            return str(addr)
+        except ValueError:
+            return raw or "127.0.0.1"
+
+    def _invite_fail_limit(cfg):
+        return _login_fail_limit(cfg, "invite_fail_rate_limit", 10)
+
+    def _invite_fail_blocked(ip, cfg):
+        limit = _invite_fail_limit(cfg)
+        if limit == 0:
+            return False
+        key = _normalize_invite_rate_key(ip)
+        cutoff = time.monotonic() - _INVITE_FAIL_WINDOW
+        with _invite_fail_lock:
+            dq = _invite_fail_buckets.get(key)
+            if dq:
+                _prune_fail_deque(dq, cutoff)
+                if not dq:
+                    _invite_fail_buckets.pop(key, None)
+            count = len(dq) if dq else 0
+            return (count + _invite_inflight.get(key, 0)) >= limit
+
+    def _acquire_invite_attempt(ip, cfg):
+        limit = _invite_fail_limit(cfg)
+        if limit == 0:
+            return True, None
+        key = _normalize_invite_rate_key(ip)
+        cutoff = time.monotonic() - _INVITE_FAIL_WINDOW
+        with _invite_fail_lock:
+            dq = _invite_fail_buckets.get(key)
+            if dq:
+                _prune_fail_deque(dq, cutoff)
+                if not dq:
+                    _invite_fail_buckets.pop(key, None)
+            count = len(dq) if dq else 0
+            inflight = _invite_inflight.get(key, 0)
+            if count + inflight >= limit:
+                return False, None
+            _invite_inflight[key] = inflight + 1
+            return True, key
+
+    def _finish_invite_attempt(key, succeeded: bool):
+        if key is None:
+            return
+        now = time.monotonic()
+        cutoff = now - _INVITE_FAIL_WINDOW
+        with _invite_fail_lock:
+            remaining = _invite_inflight.get(key, 0) - 1
+            if remaining > 0:
+                _invite_inflight[key] = remaining
+            else:
+                _invite_inflight.pop(key, None)
+            if not succeeded:
+                dq = _invite_fail_buckets.get(key)
+                if dq is None:
+                    dq = deque()
+                    _invite_fail_buckets[key] = dq
+                else:
+                    _prune_fail_deque(dq, cutoff)
+                    _invite_fail_buckets.move_to_end(key)
+                dq.append(now)
+                while len(_invite_fail_buckets) > _INVITE_FAIL_MAX_BUCKETS:
+                    _invite_fail_buckets.popitem(last=False)
+
     manager_auths = {"admin", "root"}
     managed_auths = {"user", "banned", "pending", "admin", "root"}
     # 受限状态：
@@ -1037,6 +1116,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if include_manage:
             ret["community_mode"] = normalize_community_mode(cfg.get("community_mode"))
             ret["group_create_policy"] = normalize_group_create_policy(cfg.get("group_create_policy"))
+            ret["invite_fail_rate_limit"] = _invite_fail_limit(cfg)
             ret["rate_limits"] = cfg.get("rate_limits", {})
             ret["settings_spec"] = get_settings_spec()
             ret["file_download_mode"] = oss_store.get_download_mode(port_api, cfg)
@@ -2118,15 +2198,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 raw_invite = req.get("invite_code")
                 if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
                     return {"success": False, "error": "invite_code_required"}
-                invite_code_norm = invite_codes.normalize_code(raw_invite)
-                redeemed = (
-                    invite_cursor.redeem(
-                        invite_codes.hash_code(jwt_secret, invite_code_norm),
-                        time.time(),
+                ext_client_ip = flask_request.remote_addr or "127.0.0.1"
+                allowed, attempt_key = _acquire_invite_attempt(ext_client_ip, cfg)
+                if not allowed:
+                    return {"success": False, "error": "rate_limited"}
+                try:
+                    invite_code_norm = invite_codes.normalize_code(raw_invite)
+                    redeemed = (
+                        invite_cursor.redeem(
+                            invite_codes.hash_code(jwt_secret, invite_code_norm),
+                            time.time(),
+                        )
+                        if invite_code_norm
+                        else None
                     )
-                    if invite_code_norm
-                    else None
-                )
+                finally:
+                    _finish_invite_attempt(attempt_key, redeemed is not None)
                 if redeemed is None:
                     return {"success": False, "error": "invalid_invite_code"}
 
@@ -2720,6 +2807,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             raw_invite = req.get("invite_code")
             if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
                 return {"success": False, "error": "invite_code_required"}
+            invite_client_ip = flask_request.remote_addr or "127.0.0.1"
+            if _invite_fail_blocked(invite_client_ip, cfg):
+                return {"success": False, "error": "rate_limited"}
             # 格式非法与不存在/过期/用尽统一为 invalid_invite_code，不泄露状态
             invite_code_norm = invite_codes.normalize_code(raw_invite)
         is_captcha = cfg.get("captcha", False)
@@ -2744,6 +2834,13 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if email and not user_cursor.validate_email(email):
             return bool_res()[False]
 
+        if registration_mode == "invite" and invite_code_norm is None:
+            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
+            if not allowed:
+                return {"success": False, "error": "rate_limited"}
+            _finish_invite_attempt(attempt_key, False)
+            return {"success": False, "error": "invalid_invite_code"}
+
         if is_captcha:
             provider = cfg.get("captcha_provider", "image")
             if captcha_service.is_third_party(provider):
@@ -2760,9 +2857,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
         redeemed = None
         if registration_mode == "invite":
-            redeemed = invite_cursor.redeem(
-                invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
-                if invite_code_norm else None
+            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
+            if not allowed:
+                return {"success": False, "error": "rate_limited"}
+            try:
+                redeemed = invite_cursor.redeem(
+                    invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
+                    if invite_code_norm else None
+            finally:
+                _finish_invite_attempt(attempt_key, redeemed is not None)
             if redeemed is None:
                 return {"success": False, "error": "invalid_invite_code"}
 
@@ -3438,6 +3541,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if req["group_create_policy"] not in GROUP_CREATE_POLICIES:
                     return json.dumps({"success": False, "error": "invalid_request"})
                 updates["group_create_policy"] = req["group_create_policy"]
+
+            if "invite_fail_rate_limit" in req:
+                updates["invite_fail_rate_limit"] = parse_int_setting(req["invite_fail_rate_limit"], minimum=0)
 
             if "registration_mode" in req:
                 if req["registration_mode"] not in REGISTRATION_MODES:
