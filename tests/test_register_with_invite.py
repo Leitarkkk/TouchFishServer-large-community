@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 import time
 
@@ -146,7 +147,8 @@ def test_invalid_username_does_not_leak_code_validity_oracle(h, root):
     assert _used(h, created["id"]) == 0
 
 
-def test_bound_group_defers_until_email_activation(monkeypatch):
+@pytest.mark.parametrize("also_default", [False, True])
+def test_bound_group_defers_until_email_activation(monkeypatch, also_default):
     import register_tool
     captured = {}
 
@@ -166,6 +168,9 @@ def test_bound_group_defers_until_email_activation(monkeypatch):
     try:
         root = h.make_user("root_user", stat="root")
         gid = h.groups.create_group(root[0], "bound_act", "", "")
+        if also_default:
+            cfg = {**h.config(), "default_join_targets": ["G%d" % gid]}
+            h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
         created = _mint(h, root, bound_gid=gid)
         res = _register(h, "pending_u", created["code"], email="pending_u@example.com")
         assert _ok(res)
@@ -186,7 +191,39 @@ def test_bound_group_defers_until_email_activation(monkeypatch):
         h.close()
 
 
-def test_external_login_auto_create_requires_invite_code():
+def test_bound_join_is_ready_before_email_can_be_used(h, root, monkeypatch):
+    import register_tool
+
+    gid = h.groups.create_group(root[0], "bound", "", "")
+    created = _mint(h, root, bound_gid=gid)
+    cfg = {**h.config(), "email_activate": "noreply@example.com", "email_password": ""}
+    h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+    def activate_immediately(sender, port, email, pwd, cfg_lock, act_lock, *, uid, purpose):
+        code = register_tool.issue_email_code(port, email, act_lock, uid=uid, purpose=purpose)
+        return _ok(h.post("/auth/activate", {"uid": uid, "activate_code": code}))
+
+    monkeypatch.setattr(register_tool, "email_code_async", activate_immediately)
+    assert _ok(_register(h, "fast_user", created["code"], email="fast@example.com"))
+    uid = h.users.username_query("fast_user")[0][0]
+    assert h.groups.query("SELECT 1 FROM group_members WHERE gid = ? AND uid = ?", (gid, uid))
+    assert h.invites.pop_pending_bound_group(uid) is None
+
+
+def test_email_queue_failure_cleans_deferred_join(h, root, monkeypatch):
+    import register_tool
+
+    gid = h.groups.create_group(root[0], "bound", "", "")
+    created = _mint(h, root, bound_gid=gid)
+    cfg = {**h.config(), "email_activate": "noreply@example.com", "email_password": ""}
+    h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(register_tool, "email_code_async", lambda *a, **kw: False)
+    assert not _ok(_register(h, "queue_fail", created["code"], email="retry@example.com"))
+    assert not _exists(h, "queue_fail") and _used(h, created["id"]) == 0
+    assert h.invites.query("SELECT * FROM invite_pending_joins") == []
+
+
+def test_external_login_auto_create_requires_invite_code(monkeypatch):
     import jwt as pyjwt
     from crypto import generate_rsa_keys
     pri_key, _pub_key, _pri_pem, pub_pem, _h = generate_rsa_keys()
@@ -215,11 +252,36 @@ def test_external_login_auto_create_requires_invite_code():
         r_bad = h.post("/auth/external/login", {"external_token": ext_token, "invite_code": "ZZZZZZZZZZ"})
         assert r_bad["error"] == "INVALID_INVITE_CODE" and h.last_status == 400
         assert _used(h, created["id"]) == 0
+        # If reading the newly inserted user fails, refunding the invite must
+        # not leave an unbound account behind.
+        lookup = h.users.username_query
+
+        def fail_after_insert(name):
+            rows = lookup(name)
+            if rows and name == "ext_alice":
+                raise RuntimeError("user readback failed")
+            return rows
+
+        with monkeypatch.context() as m:
+            m.setattr(h.users, "username_query", fail_after_insert)
+            h.post("/auth/external/login", {"external_token": ext_token, "invite_code": created["code"]})
+        assert not _exists(h, "ext_alice") and _used(h, created["id"]) == 0
+        # A failed binding must not leave the deleted account in default groups.
+        default_gid = h.groups.create_group(root[0], "default", "", "")
+        cfg = {**h.config(), "default_join_targets": ["G%d" % default_gid]}
+        h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+        with monkeypatch.context() as m:
+            m.setattr(h.users, "bind_identity", lambda *_: False)
+            failed = h.post("/auth/external/login", {"external_token": ext_token, "invite_code": created["code"]})
+            assert "error" in failed and _used(h, created["id"]) == 0
+            assert not _exists(h, "ext_alice")
+            assert h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (default_gid,)) == [(root[0],)]
         # 携带有效邀请码 -> 建号、绑定、自动加入 bound_gid
         r_ok = h.post("/auth/external/login", {"external_token": ext_token, "invite_code": created["code"]})
         assert "token" in r_ok and _used(h, created["id"]) == 1
         uid = h.users.get_identity_uid(issuer, "ext-user-1")
         assert uid in {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (gid,))}
+        assert uid in {r[0] for r in h.groups.query("SELECT uid FROM group_members WHERE gid = ?", (default_gid,))}
         # 已绑定账号再次外部登录无需邀请码
         r_relogin = h.post("/auth/external/login", {"external_token": ext_token})
         assert "token" in r_relogin
@@ -251,6 +313,49 @@ def test_register_disabled_wins_over_invite(h, root):
     created = _mint(h, root)
     assert _register(h, "newbie1", created["code"])["error"] == "REGISTER_DISABLED"
     assert _used(h, created["id"]) == 0
+
+
+def test_failed_redemption_readback_does_not_consume_a_use(h, root):
+    created = _mint(h, root)
+    digest = invite_codes.hash_code(SECRET, created["code"])
+
+    def reject_readback(action, table, column, *_):
+        if action == sqlite3.SQLITE_READ and table == "invite_codes" and column == "code_prefix":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    h.invites.conn.set_authorizer(reject_readback)
+    try:
+        with pytest.raises(sqlite3.DatabaseError):
+            h.invites.redeem(digest, time.time())
+    finally:
+        h.invites.conn.set_authorizer(lambda *_: sqlite3.SQLITE_OK)  # Python 3.10
+    assert _used(h, created["id"]) == 0
+    assert _ok(_register(h, "retry_user", created["code"]))
+
+
+def test_release_does_not_repeat_after_ambiguous_commit(h, root, monkeypatch):
+    created = _mint(h, root, max_uses=2)
+    digest = invite_codes.hash_code(SECRET, created["code"])
+    for _ in range(2):
+        assert h.invites.redeem(digest, time.time()) is not None
+    conn = h.invites.conn
+
+    class LostCommitReply:
+        def commit(self):
+            conn.commit()
+            raise sqlite3.OperationalError(2013, "lost commit reply")
+
+        def rollback(self):
+            conn.rollback()
+
+    with monkeypatch.context() as m:
+        m.setattr(h.invites.dialect, "retryable_error_codes", (2013,))
+        m.setattr(h.invites.dialect, "ambiguous_error_codes", (2013,))
+        m.setattr(h.invites._local, "conn", LostCommitReply())
+        with pytest.raises(sqlite3.OperationalError, match="lost commit reply"):
+            h.invites.release(created["id"])
+    assert _used(h, created["id"]) == 1
 
 
 def test_redeem_is_atomic_under_thread_contention(h, root):

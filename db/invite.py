@@ -109,18 +109,32 @@ CREATE TABLE IF NOT EXISTS invite_pending_joins (
                     "AND (expires_at IS NULL OR expires_at > ?)",
                     (code_hash, float(now)),
                 )
-                affected = self.cursor.rowcount
+                if self.cursor.rowcount != 1:
+                    self.conn.rollback()
+                    return None
+                # Read the row before committing: a failed read must not burn a use.
+                self.cursor.execute(
+                    "SELECT {} FROM invite_codes WHERE code_hash = ?".format(self.COLUMNS),
+                    (code_hash,),
+                )
+                row = self.cursor.fetchone()
+                if row is None:
+                    self.conn.rollback()
+                    return None
                 self.conn.commit()
-                return affected
-        if self._execute_with_retry(operation, ambiguous_is_fatal=True) != 1:
-            return None
-        return self.get_by_hash(code_hash)
+                return row
+        return self._execute_with_retry(operation, ambiguous_is_fatal=True)
 
     def release(self, invite_id):
         """注册失败回滚一次核销（used_count 不会低于 0）。"""
-        self.execute(
-            "UPDATE invite_codes SET used_count = used_count - 1 "
-            "WHERE id = ? AND used_count > 0", (int(invite_id),))
+        def operation():
+            with self.lock:
+                self.cursor.execute(
+                    "UPDATE invite_codes SET used_count = used_count - 1 "
+                    "WHERE id = ? AND used_count > 0", (int(invite_id),))
+                self.conn.commit()
+        # Replaying an uncertain decrement would release another user's slot.
+        self._execute_with_retry(operation, ambiguous_is_fatal=True)
 
     def defer_bound_group(self, uid: int, gid: int):
         """待邮箱激活后自动入群的绑定群记录。"""
