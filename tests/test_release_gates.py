@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Lock
 
-
 from community_harness import Harness
 
 
@@ -19,10 +18,12 @@ INFO = set("""
     jwt_expires_seconds jwt_refresh_expires_seconds jwt_max_per_user jwt_signing_algorithm
     jwt_issuer jwt_jwks_uri jwt_jwks_enabled external_login_issuers external_auth_url
     platform_auth_enabled external_auth_providers allow_register registration_mode legal
-    community default_asset_urls
+    community default_asset_urls license
 """.split())
 
 INFO_OBJECTS = {
+    "license": "version edition issuer features",
+    "license.features": "ai_summary directory_listing theme_presets",
     "legal": "icp_number icp_url police_number police_url company_name privacy_url terms_url",
     "community": "mode group_create_policy groups_limit",
     "features": "chat forum sticker announcement presence tickets",
