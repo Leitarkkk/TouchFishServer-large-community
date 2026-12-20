@@ -3512,13 +3512,14 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             if req.get("expires_in_seconds") is not None:
                 ttl = req["expires_in_seconds"]
                 if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
-                        or not math.isfinite(ttl) or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
+                        or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_in_seconds")
                 expires_at = now + float(ttl)
+                if expires_at <= now:
+                    raise ValueError("expires_in_seconds")
             elif req.get("expires_at") is not None:
                 raw_exp = req["expires_at"]
                 if isinstance(raw_exp, bool) or not isinstance(raw_exp, (int, float)) \
-                        or not math.isfinite(raw_exp) \
                         or not (now < raw_exp <= now + INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_at")
                 expires_at = float(raw_exp)
