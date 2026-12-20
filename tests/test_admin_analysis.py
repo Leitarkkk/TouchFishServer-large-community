@@ -236,6 +236,34 @@ def test_historical_window_and_validation(h, provider):
     assert json.loads(provider.calls[0][2]["messages"][1]["content"]) == ["20"]
 
 
+def test_group_delivery_continues_during_and_after_provider_outage(h, provider):
+    provider.status = 503
+    provider.release.clear()
+    delivered = []
+    h.contact.push_group_message = lambda members, sender, event: delivered.append(event["mid"])
+
+    def send(text):
+        sent = post(h, h.admin, "/message/send", recipient=f"G{h.gid}", content=text, client_mid=text)
+        assert sent["status"] == "sent"
+        assert h.messages.get_message(sent["mid"])["content"] == text
+        return sent["mid"]
+
+    mids = [send("before-outage")]
+    job = post(h, h.admin, gid=h.gid)
+    try:
+        assert provider.started.wait(3)
+        mids.append(send("during-outage"))
+        assert delivered == mids
+        assert post(h, h.admin, SUMMARY + "/status", job_id=job["job_id"])["status"] == "running"
+    finally:
+        provider.release.set()
+    failed = poll(h, login(h, h.admin), job["job_id"])
+    assert failed["failure_code"] == "summary_failed"
+    mids.append(send("after-outage"))
+    assert delivered == mids
+    assert post(h, h.admin, HEALTH, days=7)["success"]
+
+
 def test_provider_error_is_sanitized_and_not_cached(h, provider):
     insert_messages(h, ["sample"])
     headers = login(h, h.admin)
