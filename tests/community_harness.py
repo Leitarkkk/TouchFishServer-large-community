@@ -17,7 +17,12 @@ _PORT = [21000]
 class Harness:
     def __init__(self, cfg=None, *, private_key=None, contact=None):
         self.private_key = private_key
-        self.contact = contact or SimpleNamespace(refresh_config=lambda: None)
+        self.contact = contact or SimpleNamespace(
+            refresh_config=lambda: None, notify_user=lambda *a, **kw: None,
+            push_message=lambda *a: None, emit_private_read_receipt=lambda *a: None,
+            push_recall=lambda uid, event: self.recalls.append((uid, event)),
+            push_group_recall=lambda uids, event: self.recalls.extend((uid, event) for uid in uids),
+        )
         self.tmp = tempfile.TemporaryDirectory()
         self.orig_cwd = os.getcwd()
         _PORT[0] += 2
@@ -49,7 +54,9 @@ class Harness:
         self.tickets = db.TicketsDb(d("ticket"), p)
         self.punishments = db.PunishmentsDb(d("punish"), p)
         self.invites = db.InviteDb(d("invite"), p)
-        self.extra = {"invite_cursor": self.invites}
+        self.recalls = []
+        self.reports = db.ReportsDb(d("reports"), p)
+        self.extra = {"invite_cursor": self.invites, "reports_cursor": self.reports}
         try:
             os.chdir(self.tmp.name)
             self.app = self._build()

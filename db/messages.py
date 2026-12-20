@@ -58,6 +58,7 @@ class MessagesDb(Db):
         self._gc_queue = collections.deque()
         self._gc_active = False
         self._use_group_commit = isinstance(self.dialect, SQLiteDialect)
+        self._moderation_enabled = False
         self._create_table()
         self._migrate()
         self._create_indexes()
@@ -90,6 +91,16 @@ class MessagesDb(Db):
         except (TypeError, ValueError):
             return None
         return payload if isinstance(payload, dict) else None
+
+    def enable_moderation(self):
+        # Same transaction as the message, including batch savepoints. No SDK
+        # or network work on HTTP / WS threads, no text duplicated in the queue.
+        self.execute("CREATE TABLE IF NOT EXISTS moderation_outbox (mid INTEGER PRIMARY KEY)")
+        self._moderation_enabled = True
+
+    def _enqueue_moderation(self, mid, req):
+        if self._moderation_enabled and req.content_type == "plain" and req.content:
+            self.cursor.execute("INSERT INTO moderation_outbox (mid) VALUES (?)", (mid,))
 
     def _create_table(self):
         self.execute("""
@@ -319,6 +330,7 @@ class MessagesDb(Db):
                          req.content, req.content_type, req.file_hash, send_time, req.quote,
                          req.file_name, req.forwarded, req.duration, room_key, room_seq),
                     )
+                    self._enqueue_moderation(mid, req)
                     if req.mentioned_uids:
                         self.cursor.executemany(
                             "INSERT INTO message_mentions (mid, uid) VALUES (?, ?)",
@@ -419,6 +431,7 @@ class MessagesDb(Db):
                              req.content, req.content_type, req.file_hash, batch_now, req.quote,
                              req.file_name, req.forwarded, req.duration, rk, seq),
                         )
+                        self._enqueue_moderation(mid, req)
                         if req.mentioned_uids:
                             self.cursor.executemany(
                                 "INSERT INTO message_mentions (mid, uid) VALUES (?, ?)",

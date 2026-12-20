@@ -27,6 +27,7 @@ from db import *
 from db.group import JOIN_POLICIES
 from db.sticker import StickerQuotaExceeded
 from db.punishments import PUNISHMENT_KINDS
+import reports_api
 from db.user import (
     USERS_COL_PUBLIC_EMAIL,
     USERS_COL_SHOW_READ_STATUS,
@@ -226,7 +227,7 @@ def show_online_status_visible(row) -> bool:
     value = row[index] if len(row) > index else 1
     return value is None or bool(value)
 
-def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, forum_cursor, file_cursor, notification_cursor, messages_cursor, group_cursor, instant_contact, sticker_cursor=None, jwt_secret=None, jwt_key_store=None, tickets_cursor=None, punishments_cursor=None, invite_cursor=None):
+def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, forum_cursor, file_cursor, notification_cursor, messages_cursor, group_cursor, instant_contact, sticker_cursor=None, jwt_secret=None, jwt_key_store=None, tickets_cursor=None, punishments_cursor=None, invite_cursor=None, reports_cursor=None):
     """
     pri 是 cryptography 库的私钥对象
     pub_pem 是二进制 pem 文件路径
@@ -713,6 +714,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/auth/change_auth", "/auth/server_settings/update",
         "/admin/invite_codes/create", "/admin/invite_codes/revoke",
         "/admin/ai/summary",
+        "/report/create", "/admin/reports/handle",
         "/punishment/create", "/punishment/revoke", "/ticket/handle",
         "/announcement/upload_announcement", "/announcement/edit_announcement",
         "/announcement/delete_announcement",
@@ -4931,20 +4933,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         pid = req["pid"]
         if not verify_user(uid, password):
             return bool_res()[False]
+        return bool_res()[remove_post_as(uid, fid, pid)]
+
+    def remove_post_as(uid, fid, pid):
         forum_info = query_forum(fid)
         post_info = query_post(fid, pid)
         if not forum_info or not post_info:
-            return bool_res()[False]
-        creater = forum_info[0][2]
+            return False
         creater_post = post_info[0][3] # 好像 3 是 creater
         user_row = get_user_row(uid)
         if user_row is None:
-            return bool_res()[False]
+            return False
         user_stat = user_row[4]
         forum_role = forum_cursor.get_member_role(fid, uid)
         if not (user_stat in ["admin", "root"] or uid == creater_post or
                 (forum_role is not None and forum_role >= 50)):
-            return bool_res()[False]
+            return False
         attachment_references = forum_cursor.get_file_reference_rows(fid=fid, pid=pid)
         forum_cursor.delete_post(fid, pid)
         for hashes, source_type, source_id, _ in attachment_references:
@@ -4955,7 +4959,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 "你的帖子《{}》已被其他用户删除。".format(post_info[0][2]),
                 sender=uid, meta={"fid": fid, "pid": pid}
             )
-        return bool_res()[True]
+        return True
 
     @api("/forum/pin_post", methods=["POST"], feature=("forum",))
     def pin_post(req):
@@ -5741,6 +5745,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         password = req["password"]
         if not verify_user(uid, password):
             return bool_res()[False]
+        return issue_punishment(uid, req)
+
+    def issue_punishment(uid, req):
         if punishments_cursor is None or not _is_manager(uid):
             return bool_res()[False]
         try:
@@ -8010,6 +8017,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return json.dumps({"success": False, "error": "invalid_request"})
         if not verify_user(uid, password):
             return json.dumps({"success": False, "error": "auth_failed"})
+        return recall_as(uid, mid)
+
+    def recall_as(uid, mid):
         operator = get_user_row(uid)
         message = messages_cursor.get_message(mid, include_recalled_original=True)
         if operator is None or message is None:
@@ -8608,6 +8618,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         api, group_cursor, jwt_secret, verify_user, get_user_row, read_config,
         notify_users, format_user_display, run_notification_side_effect,
         user_cursor, notification_cursor, notify_user)
+    if reports_cursor is not None:
+        reports_api.register(api, reports_cursor, user_cursor, messages_cursor, group_cursor,
+                             forum_cursor, _is_manager, issue_punishment, recall_as, remove_post_as)
     return app
 
 # pri, pub, pri_pem, pub_pem, has = generate_rsa_keys()

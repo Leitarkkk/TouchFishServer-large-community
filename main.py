@@ -7,6 +7,7 @@ import json
 import asyncio
 from argon2 import PasswordHasher
 from channel import InstantConnect
+import moderation
 from captcha.image import ImageCaptcha
 import threading
 import web
@@ -286,6 +287,8 @@ def _initialize_new_instance(databases):
     print("[INFO] punishment.db 创建完毕")
     databases.enter_context(db.InviteDb("res/{}/db/invite.db".format(PORT_API), PORT_API))
     print("[INFO] invite.db 创建完毕")
+    databases.enter_context(db.ReportsDb("res/{}/db/reports.db".format(PORT_API), PORT_API))
+    print("[INFO] reports.db 创建完毕")
     groups = databases.enter_context(db.GroupDb("res/{}/db/group.db".format(PORT_API), PORT_API))
     groups.create_group_table()
     print("[INFO] group.db 创建完毕")
@@ -600,6 +603,7 @@ def main(args=None):
         TICKETS_CURSOR = db.TicketsDb(db_dsn, PORT_API, dialect=dialect)
         PUNISHMENTS_CURSOR = db.PunishmentsDb(db_dsn, PORT_API, dialect=dialect)
         INVITE_CURSOR = db.InviteDb(db_dsn, PORT_API, dialect=dialect)
+        REPORTS_CURSOR = db.ReportsDb(db_dsn, PORT_API, dialect=dialect)
     else:
         USER_CURSOR = db.UserDb(HASHER, "res/{}/db/user.db".format(PORT_API), PORT_API, PORT_TCP)
         USER_CURSOR.create_user_table()
@@ -617,6 +621,7 @@ def main(args=None):
             "res/{}/db/punishment.db".format(PORT_API), PORT_API
         )
         INVITE_CURSOR = db.InviteDb("res/{}/db/invite.db".format(PORT_API), PORT_API)
+        REPORTS_CURSOR = db.ReportsDb("res/{}/db/reports.db".format(PORT_API), PORT_API)
     if db_dsn is not None and USER_CURSOR.count_users() == 0:
         prt("外部数据库中尚无用户，请创建 root 账户。", "yellow")
         _create_initial_root(USER_CURSOR)
@@ -663,6 +668,7 @@ def main(args=None):
                 print("[WARN] 文件回收失败: {}".format(error))
             time.sleep(60)
     threading.Thread(target=file_auto_collecter, name="tfv5-file-gc", daemon=True).start()
+    moderation.start(MESSAGES_CURSOR, REPORTS_CURSOR, server_cfg.get("moderation"))
     INSTANT_CONTACT = InstantConnect(
         PORT_API, PORT_TCP, NOTIFICATION_CURSOR, USER_CURSOR,
         MESSAGES_CURSOR, GROUP_CURSOR, FILE_CURSOR,
@@ -780,6 +786,7 @@ def main(args=None):
         INSTANT_CONTACT, STICKER_CURSOR,
         tickets_cursor=TICKETS_CURSOR, punishments_cursor=PUNISHMENTS_CURSOR,
         invite_cursor=INVITE_CURSOR,
+        reports_cursor=REPORTS_CURSOR,
         jwt_key_store=JWT_KEY_STORE,
     )
     emit_proxy_security_warnings(server_cfg, BIND_HOST, lambda msg: prt(msg, "yellow"))

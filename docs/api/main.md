@@ -23,6 +23,7 @@
 - [message.md](message.md) 消息与聊天相关 API
 - [analysis.md](analysis.md) 管理端群聊总结任务与社区健康统计
 - [notification.md](notification.md) 通知系统与实时推送 API
+- [reports.md](reports.md) 举报、人工复核、审计导出与可选云文本审核
 - [search.md](search.md) 用户/群组搜索 API
 - [sticker.md](sticker.md) 表情包相关（为什么要单开呢？我也不知道） API
 - [errors.md](errors.md) 错误码、详细错误响应与兼容规则
