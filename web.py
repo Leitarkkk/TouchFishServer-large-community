@@ -9,6 +9,7 @@ from proxy_trust import (
     ip_in_networks,
 )
 import functools
+import hashlib
 import json
 import register_tool
 import captcha_service
@@ -47,6 +48,8 @@ import threading
 from config_utils import get_features, normalize_default_join_targets, feature_gate, merge_features, SETTINGS_SPEC, get_settings_spec
 from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy, normalize_groups_limit
 from config_utils import REGISTRATION_MODES, normalize_registration_mode, validate_legal, normalize_legal
+from config_utils import (normalize_theme, validate_theme, normalize_theme_version,
+                          ThemeValidationError)
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from json_store import read_json, update_json
 from datetime import datetime
@@ -1115,6 +1118,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             }
         }
         if include_manage:
+            ret["theme"] = normalize_theme(cfg.get("theme"))
+            ret["theme_version"] = normalize_theme_version(cfg.get("theme_version"))
+            updated_by = cfg.get("theme_updated_by")
+            ret["theme_updated_by"] = (
+                updated_by
+                if isinstance(updated_by, int) and not isinstance(updated_by, bool)
+                else None
+            )
+            updated_at = cfg.get("theme_updated_at")
+            ret["theme_updated_at"] = (
+                updated_at
+                if isinstance(updated_at, (int, float))
+                and not isinstance(updated_at, bool)
+                and math.isfinite(updated_at)
+                else None
+            )
             ret["community_mode"] = normalize_community_mode(cfg.get("community_mode"))
             ret["group_create_policy"] = normalize_group_create_policy(cfg.get("group_create_policy"))
             ret["invite_fail_rate_limit"] = _invite_fail_limit(cfg)
@@ -3427,8 +3446,10 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         try:
             uid = req["uid"]
             pwd = req["password"]
-            if verify_root(uid, pwd) is None:
+            operator = verify_root(uid, pwd)
+            if operator is None:
                 return json.dumps({"success": False, "error": "forbidden"})
+            operator_uid = operator[0] if operator else uid
 
             updates = {}
 
@@ -3550,6 +3571,18 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     pending_legal = req["legal"]
                 except ValueError:
                     return json.dumps({"success": False, "error": "invalid_request"})
+
+            pending_theme = None
+            if "theme" in req:
+                try:
+                    validate_theme(req["theme"])
+                    pending_theme = req["theme"]
+                except ThemeValidationError as exc:
+                    return json.dumps({
+                        "success": False,
+                        "error": "invalid_request",
+                        "field": "theme." + exc.field if exc.field else "theme",
+                    })
 
             if "invite_fail_rate_limit" in req:
                 updates["invite_fail_rate_limit"] = parse_int_setting(req["invite_fail_rate_limit"], minimum=0)
@@ -3687,7 +3720,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 except ValueError:
                     return json.dumps({"success": False, "error": "invalid_request"})
 
-            if not updates and pending_features is None and pending_legal is None:
+            if (not updates and pending_features is None
+                    and pending_legal is None and pending_theme is None):
                 return json.dumps({"success": False, "error": "invalid_request"})
 
             def _apply(current):
@@ -3700,6 +3734,17 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     current["legal"] = validate_legal(
                         pending_legal, current.get("legal")
                     )
+                if pending_theme is not None:
+                    merged_theme = validate_theme(
+                        pending_theme, current.get("theme")
+                    )
+                    next_version = normalize_theme_version(
+                        current.get("theme_version")
+                    ) + 1
+                    current["theme"] = merged_theme
+                    current["theme_version"] = next_version
+                    current["theme_updated_by"] = operator_uid
+                    current["theme_updated_at"] = time.time()
             cfg = update_config(_apply)
             # 重新加载 ws
             if "reverse_proxy_enabled" in updates or "proxy_count" in updates:
@@ -4133,6 +4178,49 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             mimetype="application/json",
             headers={"Cache-Control": "public, max-age=2"},
         )
+
+    def _etag_matches(if_none_match, etag):
+        if not isinstance(if_none_match, str) or not if_none_match:
+            return False
+        for raw in if_none_match.split(","):
+            token = raw.strip()
+            if not token:
+                continue
+            if token == "*":
+                return True
+            if token[:2].lower() == "w/":
+                token = token[2:].strip()
+            candidate = etag
+            if candidate[:2].lower() == "w/":
+                candidate = candidate[2:].strip()
+            if token == candidate:
+                return True
+        return False
+
+    # 公开高频接口：按原始 theme 对象身份 + 版本缓存规范化结果、响应体与 ETag，
+    # 避免每次请求都重新扫描/序列化可能达 512KB 的 Lottie。
+    theme_payload_cache = {"raw": None, "version": None, "body": None, "etag": None}
+
+    @app.route("/client/theme")
+    def client_theme():
+        cfg = read_config()
+        raw_theme = cfg.get("theme")
+        version = normalize_theme_version(cfg.get("theme_version"))
+        cache = theme_payload_cache
+        if cache["raw"] is not raw_theme or cache["version"] != version:
+            payload = {"version": version, "theme": normalize_theme(raw_theme)}
+            body = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
+            cache.update(raw=raw_theme, version=version, body=body, etag=etag)
+        body = cache["body"]
+        etag = cache["etag"]
+        # no-cache：允许缓存但每次都必须带 ETag 回源协商，保存后客户端/代理立即可见新版本
+        headers = {"ETag": etag, "Cache-Control": "no-cache"}
+        if _etag_matches(flask_request.headers.get("If-None-Match"), etag):
+            return Response(status=304, headers=headers)
+        return Response(body, status=200, mimetype="application/json", headers=headers)
 
 
     @api("/auth/platform/bind", methods=["POST"])

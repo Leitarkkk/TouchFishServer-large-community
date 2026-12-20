@@ -1,5 +1,8 @@
 import copy
+import json
+import math
 import re
+from urllib.parse import urlsplit
 
 
 DEFAULT_MIN_PASSWORD_LENGTH = 8
@@ -220,6 +223,266 @@ def validate_legal(raw, current=None):
     return merged
 
 
+# ---- 主题与欢迎页配置（TF-029..TF-032）----
+THEME_LAYOUTS = ("hero", "split", "minimal")
+THEME_MOTION_MODES = ("full", "reduce")
+THEME_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}\Z")
+THEME_RADIUS_MIN = 0
+THEME_RADIUS_MAX = 40
+THEME_LOTTIE_MAX_BYTES = 512 * 1024
+THEME_KEYS = {
+    "brand": ("app_name", "logo_url"),
+    "welcome": ("layout", "title", "subtitle", "description", "button_text",
+                "background_image_url"),
+    "colors": ("primary", "secondary", "tertiary",
+               "dark_primary", "dark_secondary", "dark_tertiary"),
+    "shape": ("corner_radius",),
+    "typography": ("font_family",),
+    "motion": ("mode", "lottie"),
+}
+DEFAULT_THEME_VERSION = 1
+_EXTERNAL_URL_MARKERS = ("http://", "https://", "file:", "ftp:",
+                         "javascript:", "data:")
+# Lottie 图片资源只允许内嵌位图（data URI，base64）；SVG 等可再引用外部资源的格式不放行
+THEME_LOTTIE_EMBEDDED_IMAGE_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+\Z")
+
+
+class ThemeValidationError(ValueError):
+    """主题字段校验错误，带出错字段路径（用于精确回显到管理端）。"""
+
+    def __init__(self, field, message="invalid theme value"):
+        super().__init__("{}: {}".format(field, message) if field else message)
+        self.field = field
+        self.message = message
+
+
+def default_theme():
+    return {
+        "brand": {"app_name": "", "logo_url": ""},
+        "welcome": {
+            "layout": "hero",
+            "title": "",
+            "subtitle": "",
+            "description": "",
+            "button_text": "",
+            "background_image_url": "",
+        },
+        "colors": {
+            "primary": "#6750A4",
+            "secondary": "#625B71",
+            "tertiary": "#7D5260",
+            "dark_primary": "#D0BCFF",
+            "dark_secondary": "#CCC2DC",
+            "dark_tertiary": "#EFB8C8",
+        },
+        "shape": {"corner_radius": 20},
+        "typography": {"font_family": ""},
+        "motion": {"mode": "full", "lottie": None},
+    }
+
+
+def normalize_theme_version(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return DEFAULT_THEME_VERSION
+    if not (1 <= value <= (1 << 62)):
+        return DEFAULT_THEME_VERSION
+    return value
+
+
+def _theme_text(field, value, max_length, allow_newlines=False):
+    if not isinstance(value, str):
+        raise ThemeValidationError(field, "must be a string")
+    if allow_newlines:
+        # Windows 粘贴的多行文本通常是 CRLF；统一为 LF 后再落盘/比对
+        value = value.replace("\r\n", "\n").replace("\r", "\n")
+    value = value.strip()
+    if len(value) > max_length:
+        raise ThemeValidationError(field, "too long (max {})".format(max_length))
+    for char in value:
+        code = ord(char)
+        if code == 0x7f or (code < 0x20 and not (
+                allow_newlines and char in ("\n", "\t"))):
+            raise ThemeValidationError(field, "contains control characters")
+    return value
+
+
+def _theme_url(field, value, max_length):
+    value = _theme_text(field, value, max_length)
+    if not value:
+        return ""
+    if any(c.isspace() or c in _UNSAFE_URL_CHARS for c in value) or _has_control_chars(value):
+        raise ThemeValidationError(field, "invalid url")
+    if value.startswith("/"):
+        # 同源相对路径（上传后资源）；拒绝协议相对 //host 与目录穿越
+        if value.startswith("//") or "\\" in value or ".." in value.split("/"):
+            raise ThemeValidationError(field, "invalid url")
+        return value
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise ThemeValidationError(field, "invalid url")
+    if "@" in parts.netloc:
+        # 不允许 userinfo（user:pass@host），避免凭据出现在配置/日志中
+        raise ThemeValidationError(field, "invalid url")
+    hostname = parts.hostname
+    if parts.scheme not in ("http", "https") or not hostname:
+        raise ThemeValidationError(field, "url scheme must be http or https")
+    if any(c in _UNSAFE_URL_CHARS or c in "/@ " for c in hostname):
+        raise ThemeValidationError(field, "invalid url")
+    return value
+
+
+def _theme_color(field, value):
+    if not isinstance(value, str) or not THEME_COLOR_RE.match(value):
+        raise ThemeValidationError(field, "must be #RRGGBB")
+    return value
+
+
+def _scan_lottie_external(node, field):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            child = "{}.{}".format(field, key)
+            if key == "u" and isinstance(value, str) and value.strip():
+                raise ThemeValidationError(child, "external resources are not allowed")
+            if key == "p" and isinstance(value, str):
+                stripped = value.strip()
+                if not stripped:
+                    continue
+                # 资源文件名（含无目录的 img_0.png）都指向 Lottie 之外的文件，
+                # 只有内嵌位图 data URI 才是自包含的
+                if THEME_LOTTIE_EMBEDDED_IMAGE_RE.match(stripped):
+                    continue
+                raise ThemeValidationError(child, "external resources are not allowed")
+            _scan_lottie_external(value, child)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            _scan_lottie_external(item, "{}[{}]".format(field, index))
+    elif isinstance(node, str):
+        lowered = node.strip().lower()
+        if lowered.startswith("//") or any(m in lowered for m in _EXTERNAL_URL_MARKERS):
+            raise ThemeValidationError(field, "external resources are not allowed")
+
+
+def _validate_theme_lottie(value):
+    field = "motion.lottie"
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ThemeValidationError(field, "must be an object or null")
+    for key in ("v", "fr", "ip", "op", "w", "h", "layers"):
+        if key not in value:
+            raise ThemeValidationError("{}.{}".format(field, key), "missing required field")
+    if not isinstance(value["v"], str) or not value["v"].strip():
+        raise ThemeValidationError(field + ".v", "must be a non-empty string")
+    for key in ("fr", "ip", "op", "w", "h"):
+        number = value[key]
+        if isinstance(number, bool) or not isinstance(number, (int, float)) \
+                or not math.isfinite(number) or number < 0:
+            raise ThemeValidationError("{}.{}".format(field, key), "must be a number")
+    if value["fr"] <= 0 or value["w"] <= 0 or value["h"] <= 0:
+        raise ThemeValidationError(field, "fr, w and h must be positive")
+    if value["op"] <= value["ip"]:
+        raise ThemeValidationError(field + ".op", "must be greater than ip")
+    layers = value["layers"]
+    if not isinstance(layers, list) or not layers:
+        raise ThemeValidationError(field + ".layers", "must be a non-empty array")
+    for index, layer in enumerate(layers):
+        if not isinstance(layer, dict):
+            raise ThemeValidationError("{}.layers[{}]".format(field, index),
+                                       "layer must be an object")
+    _scan_lottie_external(value, field)
+    try:
+        size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                              allow_nan=False).encode("utf-8"))
+    except (TypeError, ValueError):
+        raise ThemeValidationError(field, "invalid lottie data")
+    if size > THEME_LOTTIE_MAX_BYTES:
+        raise ThemeValidationError(field, "exceeds 512KB")
+    return value
+
+
+def _validate_theme_field(section, key, value):
+    field = "{}.{}".format(section, key)
+    if section == "brand":
+        if key == "app_name":
+            return _theme_text(field, value, 40)
+        if key == "logo_url":
+            return _theme_url(field, value, 512)
+    elif section == "welcome":
+        if key == "layout":
+            if value not in THEME_LAYOUTS:
+                raise ThemeValidationError(field, "must be hero, split or minimal")
+            return value
+        if key == "title":
+            return _theme_text(field, value, 80)
+        if key == "subtitle":
+            return _theme_text(field, value, 160)
+        if key == "description":
+            return _theme_text(field, value, 600, allow_newlines=True)
+        if key == "button_text":
+            return _theme_text(field, value, 32)
+        if key == "background_image_url":
+            return _theme_url(field, value, 512)
+    elif section == "colors":
+        return _theme_color(field, value)
+    elif section == "shape":
+        if key == "corner_radius":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ThemeValidationError(field, "must be an integer")
+            if not (THEME_RADIUS_MIN <= value <= THEME_RADIUS_MAX):
+                raise ThemeValidationError(field, "must be between 0 and 40")
+            return value
+    elif section == "typography":
+        if key == "font_family":
+            return _theme_text(field, value, 64)
+    elif section == "motion":
+        if key == "mode":
+            if value not in THEME_MOTION_MODES:
+                raise ThemeValidationError(field, "must be full or reduce")
+            return value
+        if key == "lottie":
+            return _validate_theme_lottie(value)
+    raise ThemeValidationError(field, "unknown field")
+
+
+def normalize_theme(raw):
+    """读取侧：缺失/损坏/非法值逐字段回落默认，不抛异常。"""
+    out = default_theme()
+    if not isinstance(raw, dict):
+        return out
+    for section, keys in THEME_KEYS.items():
+        sub = raw.get(section)
+        if not isinstance(sub, dict):
+            continue
+        for key in keys:
+            if key not in sub:
+                continue
+            try:
+                out[section][key] = _validate_theme_field(section, key, sub[key])
+            except ThemeValidationError:
+                pass
+    return out
+
+
+def validate_theme(raw, current=None):
+    """校验并合并 theme 配置，返回完整字典；非法抛 ThemeValidationError。"""
+    if not isinstance(raw, dict):
+        raise ThemeValidationError("", "theme must be an object")
+    merged = normalize_theme(current)
+    for section, value in raw.items():
+        if section not in THEME_KEYS:
+            raise ThemeValidationError(str(section), "unknown field")
+        if not isinstance(value, dict):
+            raise ThemeValidationError(section, "must be an object")
+        for key, field_value in value.items():
+            if key not in THEME_KEYS[section]:
+                raise ThemeValidationError("{}.{}".format(section, key), "unknown field")
+            merged[section][key] = _validate_theme_field(section, key, field_value)
+    return merged
+
+
 # 注册模式：open=自助注册（旧行为）；invite=注册必须提供有效邀请码
 REGISTRATION_MODES = ("open", "invite")
 DEFAULT_REGISTRATION_MODE = "open"
@@ -292,6 +555,7 @@ SETTINGS_SPEC = [
     {"key": "platform_auth_allow_ips", "type": "str", "default": "127.0.0.1,::1", "category": "security"},
     {"key": "platform_auth_shared_token", "type": "str", "default": "", "category": "security"},
     {"key": "features", "type": "object", "default": FEATURE_DEFAULTS, "category": "features"},
+    {"key": "theme", "type": "object", "default": default_theme(), "category": "appearance"},
 ]
 
 
