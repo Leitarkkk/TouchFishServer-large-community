@@ -68,6 +68,31 @@ def issued(monkeypatch, tmp_path):
     return SimpleNamespace(path=path, key=key, public=public, payload=payload)
 
 
+def test_default_directory_checks_live_proof_without_gating_resolution(issued, tmp_path, monkeypatch):
+    from directory_service import DirectoryStore, create_app
+
+    vector = Path(__file__).resolve().parents[1] / "docs/api/directory-v1.json"
+    record = json.loads(vector.read_text("utf-8"))["record"]
+    fields = {k: record[k] for k in ("name", "icon", "base_url", "public_key", "api_min_version")}
+    db = tmp_path / "directory.db"
+    store = DirectoryStore(db)
+    code = store.register(**fields, listed=True)
+    store.approve(code)
+    client = create_app(db, Ed25519PrivateKey.generate()).test_client()
+    proofs = tmp_path / "proofs"
+    proofs.mkdir()
+    monkeypatch.setenv("TOUCHFISH_DIRECTORY_LICENSES", str(proofs))
+    assert client.get("/directory/list").json["records"] == []
+    fingerprint = hashlib.sha256(fields["public_key"].encode("ascii")).hexdigest()
+    payload = dict(issued.payload, instance_fingerprint=fingerprint, listing_origin=fields["base_url"])
+    proof = proofs / f"{fingerprint}.json"
+    proof.write_text(json.dumps(sign(issued.key, payload)), encoding="utf-8")
+    assert [row["code"] for row in client.get("/directory/list").json["records"]] == [code]
+    proof.unlink()
+    assert client.get("/directory/list").json["records"] == []
+    assert client.get(f"/directory/resolve/{code}").json["code"] == code
+
+
 def test_pro_uses_only_the_pinned_issuer_and_live_instance(issued):
     for name in ("ai_summary", "directory_listing", "theme_presets", "chat"):
         assert licensing.has_feature(name) is True

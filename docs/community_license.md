@@ -50,13 +50,7 @@
 
 1. 目录运营者独立设置 `TOUCHFISH_LICENSE_PUBLIC_KEY`（受信授权方 Ed25519 公钥，不是目录服务签名密钥），设置 `TOUCHFISH_DIRECTORY_LICENSES` 为专用证明目录的本地绝对路径。二者仅允许受信运营者写入。缺失时回调拒绝全部列出，不回退到无策略模式。
 2. 使用原有本地登记、审核流程，带外确认社区运营者的域名控制权、RSA 公钥和公开意愿。`record["public_key"]` 是 M3 规范的社区 RSA SPKI PEM（ASCII、LF、含结尾 LF），与建服时的 `secret/pub.pem` 一致。由运营者将签发方提供的完整 `license.json` 副本原子安装为 `$TOUCHFISH_DIRECTORY_LICENSES/<指纹>.json`，文件名中的指纹是 **该 PEM 的 SHA-256 小写十六进制**。更新与撤销分别通过替换与删除该文件实现。证明不写入目录元数据、公开响应或日志。
-3. 在 `directory_service/__main__.py` 的 `serve` 分支以及其他 WSGI 入口**显式传入**策略。独立部署目录时一并提供 `community_license.py`。不传回调的原 M3 工厂不会自动执行此策略：
-
-```python
-from community_license import listing_allowed
-
-app = create_app(args.db, load_key(args.key), listing_allowed=listing_allowed)
-```
+3. 独立部署时一并提供 `community_license.py`。内置 CLI 与默认 WSGI 工厂 `directory_service.create_app` 均自动使用 `community_license.listing_allowed`，无需修改启动脚本。
 
 `DirectoryStore.listed` 对每个已审核、主动 `--listed` 的候选调用 `listing_allowed(record)`。该函数按候选公钥计算文件名，在每次读取时独立验签、核对版本、期限、Pro、实例指纹与 `listing_origin`；把同一证明改名给另一把公钥或把同一公钥抄到另一地址都无效。无效、缺失或过期的证明返回 `False`。不要让缓存延长公开资格。**只接 `/directory/list`，不拦截 `/directory/resolve/<code>`、手动直连或既有数据。**
 

@@ -7,7 +7,7 @@
 使用 HTTPS、UTF-8 JSON，不带账号、Cookie 或 Authorization。响应 `Cache-Control: no-store`。
 
 - `GET /directory/resolve/<code>`：成功 `200`，直接返回下表的单个对象（无外层包装）。接受 ASCII 大小写，8–10 位 Crockford Base32，即 `0-9A-HJKMNP-TV-Z`，不含 I、L、O、U，不接受连字符。无效码 `400 {"error":"invalid_code"}`；不存在、待审核、下线统一 `404 {"error":"not_found"}`。**已审核但未公开列出的社区仍可按码解析。**
-- `GET /directory/list`：`200 {"records":[…],"next_after":null}`。仅对 approved、主动 `--listed` 且通过可选本地策略的社区，按码升序每页最多 50 条。`next_after` 非空时原样传给 `GET /directory/list?after=<next_after>`，不含游标本身。无效游标 `400 invalid_cursor`，策略或查询失败 `503 listing_unavailable`。各记录分别签名；分页信息及集合的完整性不在签名内。不要把缺席当成撤销或地址变更证明。
+- `GET /directory/list`：`200 {"records":[…],"next_after":null}`。仅对 approved、主动 `--listed` 且通过本地策略（默认要求绑定公钥和 HTTPS 地址的有效 Pro 证明）的社区，按码升序每页最多 50 条。`next_after` 非空时原样传给 `GET /directory/list?after=<next_after>`，不含游标本身。无效游标 `400 invalid_cursor`，策略或查询失败 `503 listing_unavailable`。各记录分别签名；分页信息及集合的完整性不在签名内。不要把缺席当成撤销或地址变更证明。
 
 | 字段 | JSON 类型 | 含义 |
 |---|---|---|
