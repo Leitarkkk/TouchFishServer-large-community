@@ -78,11 +78,24 @@ def test_regular_user_management_boundary():
             ("/admin/invite_codes/create", {}),
             ("/admin/invite_codes/list", {}),
             ("/admin/invite_codes/revoke", {"id": 1}),
+            ("/admin/ai/summary", {"gid": 1, "days": 7}),
+            ("/admin/ai/summary/status", {"job_id": "unknown"}),
+            ("/admin/health", {"days": 7}),
+            ("/admin/reports/list", {}),
+            ("/admin/reports/handle", {"report_id": 1, "action": "dismiss", "reason": "test"}),
+            ("/admin/audit/export", {}),
             ("/auth/server_settings/update", {"group_create_policy": "everyone"}),
         ]:
             result = h.post(path, {"uid": uid, "password": pwd, **body})
             assert h.last_status == 403, (path, result)
             assert result["error"] == "PERMISSION_DENIED", path
+        login = h.post("/auth/login", {"uid": uid, "password": pwd, "jwt": True})
+        headers = {"Authorization": "Bearer " + login["token"]}
+        for path in ("/admin/ai/summary/unknown", "/admin/health?days=7"):
+            response = h.client.get(path, headers=headers)
+            assert response.status_code == 403, path
+            assert response.json["error"] == "PERMISSION_DENIED", path
+        assert not h.reports.audit()[0]
         assert not h.invites.query("SELECT id FROM invite_codes")
         assert h.config()["group_create_policy"] == "admin_only"
     finally:

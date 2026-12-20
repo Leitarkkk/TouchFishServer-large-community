@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:touchfish_client/screens/login_screen.dart';
@@ -91,7 +93,7 @@ void main() {
   );
 
   testWidgets(
-    'community selector offers code and direct add, activates a direct URL and confirms removal',
+    'a directory outage preserves the active community and allows direct add and removal',
     (tester) async {
       Future<void> settle() async {
         await tester.pump();
@@ -103,11 +105,22 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({});
       await AuthState.instance.init();
       final communities = CommunityService.instance;
+      final activeBeforeLookup = communities.activeKey;
+      var lookups = 0;
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(body: Center(child: ServerSelector())),
+          home: Scaffold(
+            body: Center(
+              child: ServerSelector(
+                resolveCode: (code) async {
+                  lookups++;
+                  throw TimeoutException('Directory unavailable');
+                },
+              ),
+            ),
+          ),
         ),
       );
       await settle();
@@ -119,6 +132,14 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await settle();
+      await tester.tap(find.text('Community code'));
+      await settle();
+      await tester.enterText(find.byType(TextField), '1234ABCD');
+      await tester.tap(find.text('Look up'));
+      await settle();
+      expect(find.textContaining('Code lookup or signature'), findsOneWidget);
+      expect(communities.activeKey, activeBeforeLookup);
+      expect(communities.communities, hasLength(1));
       await tester.tap(find.text('Add Server'));
       await settle();
       await tester.enterText(
@@ -128,6 +149,7 @@ void main() {
       await tester.tap(find.text('Add'));
       await settle();
       expect(communities.activeKey, 'https://test.example');
+      expect(lookups, 1);
       expect(find.text('test.example'), findsOneWidget);
       await tester.tap(find.byType(ServerSelector));
       await settle();
