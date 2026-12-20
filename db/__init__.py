@@ -7,3 +7,4 @@ from db.messages import *
 from db.sticker import *
 from db.tickets import *
 from db.punishments import *
+from db.invite import *
