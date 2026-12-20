@@ -48,6 +48,7 @@ from config_utils import get_features, normalize_default_join_targets, feature_g
 from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy, normalize_groups_limit
 from config_utils import REGISTRATION_MODES, normalize_registration_mode
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
+from config_utils import MAX_PASSWORD_LENGTH
 from json_store import read_json, update_json
 from datetime import datetime
 from file_types import IMAGE_TYPES, detect_file_type, is_valid_file_hash, mime_from_name
@@ -567,18 +568,18 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             _invite_inflight[key] = inflight + 1
             return True, key
 
-    def _finish_invite_attempt(key, succeeded: bool):
+    def _finish_invite_attempt(key, *, invalid: bool):
         if key is None:
             return
-        now = time.monotonic()
-        cutoff = now - _INVITE_FAIL_WINDOW
         with _invite_fail_lock:
             remaining = _invite_inflight.get(key, 0) - 1
             if remaining > 0:
                 _invite_inflight[key] = remaining
             else:
                 _invite_inflight.pop(key, None)
-            if not succeeded:
+            if invalid:
+                now = time.monotonic()
+                cutoff = now - _INVITE_FAIL_WINDOW
                 dq = _invite_fail_buckets.get(key)
                 if dq is None:
                     dq = deque()
@@ -589,6 +590,24 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 dq.append(now)
                 while len(_invite_fail_buckets) > _INVITE_FAIL_MAX_BUCKETS:
                     _invite_fail_buckets.popitem(last=False)
+
+    def _redeem_invite(ip, cfg, code):
+        if invite_cursor is None:
+            return None, "register_disabled"
+        allowed, key = _acquire_invite_attempt(ip, cfg)
+        if not allowed:
+            return None, "rate_limited"
+        invalid = False
+        try:
+            row = invite_cursor.redeem(invite_codes.hash_code(jwt_secret, code), time.time()) if code else None
+            invalid = row is None
+            return row, "invalid_invite_code" if invalid else None
+        except invite_cursor.dialect.DatabaseError as error:
+            app.logger.warning("Invite storage unavailable: %s", type(error).__name__)
+            return None, "unavailable"
+        finally:
+            # An unavailable store is not evidence of an invalid code.
+            _finish_invite_attempt(key, invalid=invalid)
 
     manager_auths = {"admin", "root"}
     managed_auths = {"user", "banned", "pending", "admin", "root"}
@@ -1158,7 +1177,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             elif not group_cursor.query_gid(target_id):
                 raise ValueError("default group does not exist")
 
-    def apply_default_join_targets(uid, cfg=None):
+    def apply_default_join_targets(uid, cfg=None, *, skip_gid=None):
         cfg = cfg or read_config()
         try:
             targets = normalize_default_join_targets(cfg.get("default_join_targets", []))
@@ -1170,16 +1189,16 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if target.startswith("U"):
                     if target_id != uid and user_cursor.uid_query(target_id):
                         user_cursor.ensure_friend(uid, target_id)
-                elif group_cursor.query_gid(target_id):
+                elif target_id != skip_gid and group_cursor.query_gid(target_id):
                     group_cursor.add_member(target_id, uid)
             except Exception as e:
                 print("[WARN] default join {} 失败: {}".format(target, e))
 
-    def parse_int_setting(value, minimum=0, allow_unlimited=False):
+    def parse_int_setting(value, minimum=0, allow_unlimited=False, maximum=1 << 62):
         if isinstance(value, (bool, float)):
             raise ValueError("bool or float is not a valid integer setting")
         parsed = int(value)
-        if parsed > (1 << 62):
+        if parsed > maximum:
             raise ValueError("setting exceeds maximum integer bound")
         if allow_unlimited and parsed == -1:
             return parsed
@@ -2126,6 +2145,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             candidate = (candidate or "ext") + "_ext"
         return candidate
 
+    def _created_user_uid(username, created_at):
+        try:
+            return user_cursor.username_query(username)[0][0]
+        except Exception:
+            # Only clean up the row from this registration, not a reused name.
+            try:
+                rows = user_cursor.query(
+                    "SELECT uid FROM users WHERE username = ? AND create_time = ?",
+                    (username, created_at),
+                )
+                if rows:
+                    user_cursor.delete_user(rows[0][0])
+            except Exception:
+                app.logger.exception("Failed to clean up new user after readback failure")
+            raise
+
     def auto_create_external_user(payload, sub):
         """
         外部身份自动建号（随机密码，仅能经外部平台登录）
@@ -2143,15 +2178,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 trial = candidate[:20 - len(suffix)] + suffix
             if not user_cursor.validate_username(trial):
                 continue
-            if user_cursor.user_create(trial, secrets.token_hex(32), time.time(), email, stat="user"):
-                uid = user_cursor.username_query(trial)[0][0]
+            created_at = time.time()
+            if user_cursor.user_create(trial, secrets.token_hex(32), created_at, email, stat="user"):
+                uid = _created_user_uid(trial, created_at)
                 break
         if uid is None:
             return None
         if not ensure_notification_table(uid):
             user_cursor.delete_user(uid)
             return None
-        apply_default_join_targets(uid)
         return uid
 
     def _join_invite_bound_group(target_uid, bound_gid):
@@ -2199,23 +2234,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
                     return {"success": False, "error": "invite_code_required"}
                 ext_client_ip = flask_request.remote_addr or "127.0.0.1"
-                allowed, attempt_key = _acquire_invite_attempt(ext_client_ip, cfg)
-                if not allowed:
-                    return {"success": False, "error": "rate_limited"}
-                try:
-                    invite_code_norm = invite_codes.normalize_code(raw_invite)
-                    redeemed = (
-                        invite_cursor.redeem(
-                            invite_codes.hash_code(jwt_secret, invite_code_norm),
-                            time.time(),
-                        )
-                        if invite_code_norm
-                        else None
-                    )
-                finally:
-                    _finish_invite_attempt(attempt_key, redeemed is not None)
-                if redeemed is None:
-                    return {"success": False, "error": "invalid_invite_code"}
+                redeemed, error = _redeem_invite(ext_client_ip, cfg, invite_codes.normalize_code(raw_invite))
+                if error:
+                    return {"success": False, "error": error}
 
             def _rollback_ext_invite():
                 nonlocal redeemed
@@ -2244,8 +2265,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 else:
                     uid = created_uid
                     created_uid = None
-                    if redeemed is not None and redeemed[8] is not None:
-                        _join_invite_bound_group(uid, redeemed[8])
+                    bound_gid = redeemed[8] if redeemed is not None else None
+                    apply_default_join_targets(uid, cfg, skip_gid=bound_gid)
+                    _join_invite_bound_group(uid, bound_gid)
             except Exception:
                 if created_uid is not None:
                     try:
@@ -2835,11 +2857,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return bool_res()[False]
 
         if registration_mode == "invite" and invite_code_norm is None:
-            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
-            if not allowed:
-                return {"success": False, "error": "rate_limited"}
-            _finish_invite_attempt(attempt_key, False)
-            return {"success": False, "error": "invalid_invite_code"}
+            _, error = _redeem_invite(invite_client_ip, cfg, None)
+            return {"success": False, "error": error}
 
         if is_captcha:
             provider = cfg.get("captcha_provider", "image")
@@ -2857,17 +2876,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
         redeemed = None
         if registration_mode == "invite":
-            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
-            if not allowed:
-                return {"success": False, "error": "rate_limited"}
-            try:
-                redeemed = invite_cursor.redeem(
-                    invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
-                    if invite_code_norm else None
-            finally:
-                _finish_invite_attempt(attempt_key, redeemed is not None)
-            if redeemed is None:
-                return {"success": False, "error": "invalid_invite_code"}
+            redeemed, error = _redeem_invite(invite_client_ip, cfg, invite_code_norm)
+            if error:
+                return {"success": False, "error": error}
 
         def _rollback_invite():
             nonlocal redeemed
@@ -2887,51 +2898,44 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _finish_register(cfg, username, password, email, is_email_activate, redeemed, rollback_invite):
         initial_stat = "pending" if is_email_activate else "user"
-        succeeded = user_cursor.user_create(username, password, time.time(), email, stat=initial_stat)
+        created_at = time.time()
+        succeeded = user_cursor.user_create(username, password, created_at, email, stat=initial_stat)
         if not succeeded:
             rollback_invite()
             return bool_res()[False]
-        target_uid = None
+        target_uid = _created_user_uid(username, created_at)
         try:
-            target_uid = user_cursor.username_query(username)[0][0]
-            if is_email_activate and not register_tool.email_code_async(
-                    cfg["email_activate"], port_api, email, cfg["email_password"],
-                    locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
-                user_cursor.delete_user(target_uid)
-                rollback_invite()
-                return bool_res()[False]
             if not ensure_notification_table(target_uid):
                 user_cursor.delete_user(target_uid)
                 rollback_invite()
                 return bool_res()[False]
-            apply_default_join_targets(target_uid, cfg)
-            if redeemed is not None and redeemed[8] is not None:
-                if is_email_activate:
-                    invite_cursor.defer_bound_group(target_uid, redeemed[8])
-                else:
-                    _join_invite_bound_group(target_uid, redeemed[8])
+            bound_gid = redeemed[8] if redeemed is not None else None
+            if is_email_activate:
+                # Activation can finish as soon as the email is queued.
+                if bound_gid is not None and invite_cursor is not None:
+                    invite_cursor.defer_bound_group(target_uid, bound_gid)
+                if not register_tool.email_code_async(
+                        cfg["email_activate"], port_api, email, cfg["email_password"],
+                        locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
+                    if bound_gid is not None and invite_cursor is not None:
+                        invite_cursor.pop_pending_bound_group(target_uid)
+                    user_cursor.delete_user(target_uid)
+                    rollback_invite()
+                    return bool_res()[False]
+            apply_default_join_targets(target_uid, cfg, skip_gid=bound_gid)
+            if not is_email_activate:
+                _join_invite_bound_group(target_uid, bound_gid)
             return bool_res()[True]
         except Exception:
-            if target_uid is None:
-                try:
-                    rows = user_cursor.query(
-                        "SELECT uid FROM users WHERE username = ? COLLATE NOCASE",
-                        (username,),
-                    )
-                    if rows:
-                        target_uid = rows[0][0]
-                except Exception:
-                    target_uid = None
-            if target_uid is not None:
-                try:
-                    if invite_cursor is not None:
-                        invite_cursor.pop_pending_bound_group(target_uid)
-                except Exception:
-                    pass
-                try:
-                    user_cursor.delete_user(target_uid)
-                except Exception:
-                    pass
+            try:
+                if invite_cursor is not None:
+                    invite_cursor.pop_pending_bound_group(target_uid)
+            except Exception:
+                pass
+            try:
+                user_cursor.delete_user(target_uid)
+            except Exception:
+                pass
             rollback_invite()
             raise
 
@@ -3496,10 +3500,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 updates["max_post_content_length"] = parse_int_setting(req["max_post_content_length"], minimum=1, allow_unlimited=True)
 
             if "min_username_length" in req:
-                updates["min_username_length"] = parse_int_setting(req["min_username_length"], minimum=4)
+                updates["min_username_length"] = parse_int_setting(req["min_username_length"], minimum=4, maximum=20)
 
             if "min_password_length" in req:
-                updates["min_password_length"] = parse_int_setting(req["min_password_length"], minimum=1)
+                updates["min_password_length"] = parse_int_setting(
+                    req["min_password_length"], minimum=1, maximum=MAX_PASSWORD_LENGTH)
 
             if "max_sticker_packs_per_user" in req:
                 updates["max_sticker_packs_per_user"] = parse_int_setting(req["max_sticker_packs_per_user"], minimum=1, allow_unlimited=True)
@@ -3683,6 +3688,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
             def _apply(current):
                 current.update(updates)
+                if "min_group_name_length" in updates or "max_group_name_length" in updates:
+                    if current.get("min_group_name_length", 1) > current.get("max_group_name_length", 50):
+                        raise ValueError("empty group name length range")
                 if pending_features is not None:
                     current["features"] = merge_features(
                         current.get("features"), pending_features
@@ -3764,13 +3772,14 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             if req.get("expires_in_seconds") is not None:
                 ttl = req["expires_in_seconds"]
                 if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) \
-                        or not math.isfinite(ttl) or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
+                        or not (0 < ttl <= INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_in_seconds")
                 expires_at = now + float(ttl)
+                if expires_at <= now:
+                    raise ValueError("expires_in_seconds")
             elif req.get("expires_at") is not None:
                 raw_exp = req["expires_at"]
                 if isinstance(raw_exp, bool) or not isinstance(raw_exp, (int, float)) \
-                        or not math.isfinite(raw_exp) \
                         or not (now < raw_exp <= now + INVITE_MAX_TTL_SECONDS):
                     raise ValueError("expires_at")
                 expires_at = float(raw_exp)
