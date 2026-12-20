@@ -28,6 +28,18 @@ def test_default_policy_everyone_allows_regular_user(h):
     assert "gid" in res and h.last_status == 200
 
 
+@pytest.mark.parametrize("stored", ["bad", 0, False])
+def test_group_creation_enforces_same_fallback_as_info(h, stored):
+    _set(h, groups_limit=stored)
+    uid, pwd = h.make_user("plain_user")
+    limit = h.client.get("/info").get_json()["community"]["groups_limit"]
+    assert limit == 30
+    assert "gid" in _create(h, uid, pwd)
+    for i in range(1, limit):
+        assert h.groups.create_group(uid, "group%d" % i, "", "")
+    assert not h.groups.create_group(uid, "over limit", "", "")
+
+
 def test_disabled_rejects_everyone_including_root(h):
     _set(h, group_create_policy="disabled")
     for name, stat in (("plain_user", "user"), ("admin_user", "admin"), ("root_user", "root")):

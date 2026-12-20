@@ -125,8 +125,10 @@ def normalize_group_create_policy(value):
 
 
 def effective_group_create_policy(cfg):
-    """single 模式按 admin_only 执行，除非已被 disabled。"""
+    """全局开关优先；single 模式按 admin_only 执行，除非已被 disabled。"""
     cfg = cfg if isinstance(cfg, dict) else {}
+    if not feature_gate(cfg, "chat", "group_create"):
+        return "disabled"
     policy = normalize_group_create_policy(cfg.get("group_create_policy"))
     if normalize_community_mode(cfg.get("community_mode")) == "single" and policy == "everyone":
         return "admin_only"
@@ -170,7 +172,7 @@ def _valid_http_url(value):
     except ValueError:
         return False
     hostname = parts.hostname
-    if parts.scheme not in ("http", "https") or not hostname:
+    if parts.scheme not in ("http", "https") or not hostname or "@" in parts.netloc:
         return False
     if any(c in _UNSAFE_URL_CHARS or c in "/@ " for c in hostname):
         return False
@@ -187,6 +189,8 @@ def _validate_single_legal_field(key, value):
         raise ValueError("legal value too long")
     if _has_control_chars(value):
         raise ValueError("legal value contains control characters")
+    # Escaped lone surrogates can be decoded from JSON but cannot be served as UTF-8.
+    value.encode("utf-8")
     if value:
         if key == "icp_number" and not ICP_RE.match(value):
             raise ValueError("invalid icp_number")

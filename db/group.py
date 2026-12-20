@@ -1,3 +1,4 @@
+from config_utils import normalize_groups_limit
 from db.dialect import SQLiteDialect
 from db.tool import Db
 from hot_cache import HotCache, default_ttl_for_dialect
@@ -555,7 +556,7 @@ class GroupDb(Db):
                      require_review=None, join_policy: str = None,
                      searchable: bool = True) -> int:
         cfg = self._config_reader()
-        limit = cfg.get("groups_limit", 30)
+        limit = normalize_groups_limit(cfg.get("groups_limit"))
         if join_policy not in JOIN_POLICIES:
             if allow_direct_join is None and require_review is None:
                 join_policy = DEFAULT_JOIN_POLICY
