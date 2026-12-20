@@ -50,6 +50,14 @@ def test_invalid_values_rejected(field, value):
         cu.validate_legal({field: value})
 
 
+@pytest.mark.parametrize("authority", ["operator@example.org", "@example.org"])
+def test_public_legal_links_never_include_userinfo(authority):
+    value = {"privacy_url": "https://" + authority + "/privacy"}
+    with pytest.raises(ValueError):
+        cu.validate_legal(value)
+    assert cu.normalize_legal(value)["privacy_url"] == ""
+
+
 def test_normalize_legal_scrubs_tampered_config_values():
     tampered = {
         "icp_number": "bad-icp",

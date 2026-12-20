@@ -169,7 +169,7 @@ def _valid_http_url(value):
     except ValueError:
         return False
     hostname = parts.hostname
-    if parts.scheme not in ("http", "https") or not hostname:
+    if parts.scheme not in ("http", "https") or not hostname or "@" in parts.netloc:
         return False
     if any(c in _UNSAFE_URL_CHARS or c in "/@ " for c in hostname):
         return False
