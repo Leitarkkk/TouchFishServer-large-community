@@ -42,6 +42,71 @@ class AppLocalizationsOch extends AppLocalizations {
   String get communityLocked => '公鑰未得，請復試密存。';
 
   @override
+  String get requestGroupQuestions => '入羣之問';
+
+  @override
+  String get requestFriendQuestions => '結友之問';
+
+  @override
+  String get requestQuestionsHelp => '至多五問，盡對則許之，盡刪則循舊例。';
+
+  @override
+  String get requestQuestionAdd => '增問';
+
+  @override
+  String get requestQuestionRemove => '刪問';
+
+  @override
+  String get requestQuestionUp => '上移';
+
+  @override
+  String get requestQuestionDown => '下移';
+
+  @override
+  String get requestQuestionPrompt => '問';
+
+  @override
+  String get requestQuestionKeep => '空之則留舊答';
+
+  @override
+  String get requestQuestionCase => '大小寫不拘';
+
+  @override
+  String get requestQuizTitle => '驗問';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '尚可試 $count 次';
+  }
+
+  @override
+  String get requestQuizDescription => '盡對則許之，否則待人審之。';
+
+  @override
+  String get requestQuizSubmit => '呈答';
+
+  @override
+  String get requestQuizManual => '請人審之';
+
+  @override
+  String get requestQuizRequired => '請書一至二百字';
+
+  @override
+  String get requestQuizAnswer => '答';
+
+  @override
+  String get requestQuizExpired => '題已易或逾時，請復申。';
+
+  @override
+  String get requestQuizLimit => '試次已盡，請半時辰後復試。';
+
+  @override
+  String get requestQuizPending => '已呈待審';
+
+  @override
+  String get requestQuizFriendSuccess => '已結為友';
+
+  @override
   String get appName => 'TouchFish';
 
   @override

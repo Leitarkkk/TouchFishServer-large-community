@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import 'request_questions_screen.dart';
 import '../models/friend_request.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
 import '../services/chat_data_service.dart';
+import '../services/feature_flags.dart';
 import '../services/snackbar_service.dart';
 import '../utils/talker.dart';
 import '../utils/format.dart';
@@ -109,6 +111,12 @@ class _FriendRequestsScreenState extends State<FriendRequestsScreen> {
       appBar: AppBar(
         title: Text(l10n.friendRequestsTitle),
         actions: [
+          if (FeatureFlags.instance.friendRequest)
+            IconButton(
+              icon: const Icon(Icons.quiz_outlined),
+              tooltip: l10n.requestFriendQuestions,
+              onPressed: () => openRequestQuestions(context),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: l10n.retry,

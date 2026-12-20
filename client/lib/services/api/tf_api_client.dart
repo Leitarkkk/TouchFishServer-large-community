@@ -4099,7 +4099,55 @@ class TfApiClient {
 
   // friend
 
-  Future<({bool ok, String? errorCode})> addFriend(
+  /// Without a gid these edit the signed-in user's own friend questions.
+  Future<List<Map<String, dynamic>>?> requestQuestions(
+    int uid,
+    String password, {
+    int? gid,
+    List<Map<String, dynamic>>? update,
+  }) async {
+    final scope = gid == null ? 'friend' : 'group';
+    final result = await secretPost(
+      '/$scope/questions${update == null ? '' : '/update'}',
+      {'gid': ?gid, 'questions': ?update},
+      uid: uid,
+      password: password,
+    );
+    final data = _parseJsonMap(result);
+    final rows = data?['questions'];
+    if (data?['error'] != null || rows is! List || rows.length > 5) return null;
+    final questions = <Map<String, dynamic>>[];
+    for (final item in rows) {
+      if (item is! Map || item['qid'] is! String || item['prompt'] is! String ||
+          !const ['exact', 'ignore_case'].contains(item['match_mode'])) {
+        return null;
+      }
+      questions.add({
+        'qid': item['qid'],
+        'prompt': item['prompt'],
+        'match_mode': item['match_mode'],
+      });
+    }
+    return questions;
+  }
+
+  Future<Map<String, dynamic>?> answerRequest(
+    int uid,
+    String password, {
+    required int target,
+    required bool isGroup,
+    required Map<String, dynamic> submission,
+  }) async {
+    final result = await secretPost(
+      isGroup ? '/group/join/answer' : '/friend/answer',
+      {...submission, if (isGroup) 'gid': target else 'added': target},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
+  }
+
+  Future<({bool ok, String? errorCode, Map<String, dynamic>? challenge})> addFriend(
     int uid,
     String password,
     int targetUid,
@@ -4115,7 +4163,11 @@ class TfApiClient {
     final errorCode = data != null && data['error'] != null
         ? ApiError.fromResponse(data).code
         : null;
-    return (ok: _parseBool(result), errorCode: errorCode);
+    return (
+      ok: _parseBool(result),
+      errorCode: errorCode,
+      challenge: data?['challenge'] == null ? null : data,
+    );
   }
 
   Future<bool> dealFriendShip(

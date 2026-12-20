@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../l10n/app_localizations.dart';
+import 'request_questions_screen.dart';
 import '../models/group_join_policy.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
@@ -546,6 +547,13 @@ class _GroupManagementScreenState extends State<GroupManagementScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                if (_isAdmin)
+                  ListTile(
+                    leading: const Icon(Icons.quiz_outlined),
+                    title: Text(l10n.requestGroupQuestions),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openRequestQuestions(context, gid: widget.gid),
+                  ),
                 if (_isOwner) ...[
                   _buildSection(l10n.groupSettingsSection),
                   ..._buildSettingsTiles(l10n),

@@ -46,6 +46,74 @@ class AppLocalizationsEn extends AppLocalizations {
   String get communityLocked => 'Pin unavailable — retry secure storage';
 
   @override
+  String get requestGroupQuestions => 'Group entry questions';
+
+  @override
+  String get requestFriendQuestions => 'Friend request questions';
+
+  @override
+  String get requestQuestionsHelp =>
+      'Set up to five questions. Correct answers grant automatic approval. Remove all questions to restore the usual policy.';
+
+  @override
+  String get requestQuestionAdd => 'Add question';
+
+  @override
+  String get requestQuestionRemove => 'Remove question';
+
+  @override
+  String get requestQuestionUp => 'Move up';
+
+  @override
+  String get requestQuestionDown => 'Move down';
+
+  @override
+  String get requestQuestionPrompt => 'Question';
+
+  @override
+  String get requestQuestionKeep => 'Leave blank to keep the current answer';
+
+  @override
+  String get requestQuestionCase => 'Ignore case';
+
+  @override
+  String get requestQuizTitle => 'Verification questions';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '$count attempts remaining';
+  }
+
+  @override
+  String get requestQuizDescription =>
+      'Answer all questions correctly for automatic approval. Otherwise your request goes to manual review.';
+
+  @override
+  String get requestQuizSubmit => 'Submit answers';
+
+  @override
+  String get requestQuizManual => 'Request manual review';
+
+  @override
+  String get requestQuizRequired => 'Enter 1–200 characters';
+
+  @override
+  String get requestQuizAnswer => 'Answer';
+
+  @override
+  String get requestQuizExpired =>
+      'These questions expired or changed. Please start again.';
+
+  @override
+  String get requestQuizLimit => 'Attempt limit reached. Try again in an hour.';
+
+  @override
+  String get requestQuizPending => 'Sent for manual review';
+
+  @override
+  String get requestQuizFriendSuccess => 'You are now friends';
+
+  @override
   String get appName => 'TouchFish';
 
   @override

@@ -299,6 +299,7 @@ class NotificationInfo {
       isFriendEvent ||
       event == 'group.invited' ||
       event == 'group.join.request' ||
+      event == 'group.join.auto' ||
       event == 'group.join.approved';
 
   /// 精华变更

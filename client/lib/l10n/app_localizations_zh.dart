@@ -43,6 +43,71 @@ class AppLocalizationsZh extends AppLocalizations {
   String get communityLocked => '密钥不可用，请重试安全存储';
 
   @override
+  String get requestGroupQuestions => '入群验证问题';
+
+  @override
+  String get requestFriendQuestions => '好友验证问题';
+
+  @override
+  String get requestQuestionsHelp => '最多 5 题。全部答对即自动通过；删除全部问题可恢复原有申请规则。';
+
+  @override
+  String get requestQuestionAdd => '添加问题';
+
+  @override
+  String get requestQuestionRemove => '删除问题';
+
+  @override
+  String get requestQuestionUp => '上移';
+
+  @override
+  String get requestQuestionDown => '下移';
+
+  @override
+  String get requestQuestionPrompt => '问题';
+
+  @override
+  String get requestQuestionKeep => '留空保留原答案';
+
+  @override
+  String get requestQuestionCase => '忽略大小写';
+
+  @override
+  String get requestQuizTitle => '验证问题';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '剩余 $count 次机会';
+  }
+
+  @override
+  String get requestQuizDescription => '全部答对即可自动通过，未全答对会转为人工审核。';
+
+  @override
+  String get requestQuizSubmit => '提交答案';
+
+  @override
+  String get requestQuizManual => '申请人工审核';
+
+  @override
+  String get requestQuizRequired => '请输入 1 至 200 个字符';
+
+  @override
+  String get requestQuizAnswer => '答案';
+
+  @override
+  String get requestQuizExpired => '问题已过期或变更，请重新申请。';
+
+  @override
+  String get requestQuizLimit => '已达尝试上限，请一小时后再试。';
+
+  @override
+  String get requestQuizPending => '已转为人工审核';
+
+  @override
+  String get requestQuizFriendSuccess => '已成为好友';
+
+  @override
   String get appName => 'TouchFish';
 
   @override

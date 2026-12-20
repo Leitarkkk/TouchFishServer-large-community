@@ -166,6 +166,132 @@ abstract class AppLocalizations {
   /// **'Pin unavailable — retry secure storage'**
   String get communityLocked;
 
+  /// No description provided for @requestGroupQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Group entry questions'**
+  String get requestGroupQuestions;
+
+  /// No description provided for @requestFriendQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Friend request questions'**
+  String get requestFriendQuestions;
+
+  /// No description provided for @requestQuestionsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up to five questions. Correct answers grant automatic approval. Remove all questions to restore the usual policy.'**
+  String get requestQuestionsHelp;
+
+  /// No description provided for @requestQuestionAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add question'**
+  String get requestQuestionAdd;
+
+  /// No description provided for @requestQuestionRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove question'**
+  String get requestQuestionRemove;
+
+  /// No description provided for @requestQuestionUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get requestQuestionUp;
+
+  /// No description provided for @requestQuestionDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get requestQuestionDown;
+
+  /// No description provided for @requestQuestionPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Question'**
+  String get requestQuestionPrompt;
+
+  /// No description provided for @requestQuestionKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank to keep the current answer'**
+  String get requestQuestionKeep;
+
+  /// No description provided for @requestQuestionCase.
+  ///
+  /// In en, this message translates to:
+  /// **'Ignore case'**
+  String get requestQuestionCase;
+
+  /// No description provided for @requestQuizTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification questions'**
+  String get requestQuizTitle;
+
+  /// No description provided for @requestQuizAttempts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attempts remaining'**
+  String requestQuizAttempts(Object count);
+
+  /// No description provided for @requestQuizDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer all questions correctly for automatic approval. Otherwise your request goes to manual review.'**
+  String get requestQuizDescription;
+
+  /// No description provided for @requestQuizSubmit.
+  ///
+  /// In en, this message translates to:
+  /// **'Submit answers'**
+  String get requestQuizSubmit;
+
+  /// No description provided for @requestQuizManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Request manual review'**
+  String get requestQuizManual;
+
+  /// No description provided for @requestQuizRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter 1–200 characters'**
+  String get requestQuizRequired;
+
+  /// No description provided for @requestQuizAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer'**
+  String get requestQuizAnswer;
+
+  /// No description provided for @requestQuizExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'These questions expired or changed. Please start again.'**
+  String get requestQuizExpired;
+
+  /// No description provided for @requestQuizLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Attempt limit reached. Try again in an hour.'**
+  String get requestQuizLimit;
+
+  /// No description provided for @requestQuizPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent for manual review'**
+  String get requestQuizPending;
+
+  /// No description provided for @requestQuizFriendSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'You are now friends'**
+  String get requestQuizFriendSuccess;
+
   /// Application name
   ///
   /// In en, this message translates to:

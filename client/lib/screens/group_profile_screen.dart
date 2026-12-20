@@ -18,6 +18,7 @@ import '../utils/talker.dart';
 import '../utils/clipboard_utils.dart';
 import '../widgets/optimized_image.dart';
 import '../widgets/text_entry_dialog.dart';
+import '../widgets/request_quiz.dart';
 
 const double _kProfileMaxWidth = 680;
 
@@ -51,6 +52,7 @@ class _GroupProfileScreenState extends State<GroupProfileScreen> {
   bool? _requireReview;
   bool _isMember = false;
   bool _isJoining = false;
+  int _quizRetries = 0;
   bool _joinPending = false;
   String _joinPolicy = TfJoinPolicy.approval;
   bool _publicMessages = false;
@@ -336,25 +338,42 @@ class _GroupProfileScreenState extends State<GroupProfileScreen> {
           allowEmpty: true,
         ),
       );
-      if (input == null) return; // 用户取消
+      if (input == null || !mounted) return; // 用户取消
       requestMessage = input.isEmpty ? null : input;
     }
     setState(() => _isJoining = true);
     try {
-      final result = await TfApiClient.instance.joinGroup(
+      var result = await TfApiClient.instance.joinGroup(
         uid,
         password,
         _gid,
         message: requestMessage,
       );
       if (!mounted) return;
-      if (result == null) {
-        _showSnack(l10n.groupProfileJoinFailed);
+      if (result != null && result['challenge'] != null) {
+        final submission = await showRequestQuiz(context, result);
+        if (!mounted || submission == null) return;
+        result = await TfApiClient.instance.answerRequest(
+          uid,
+          password,
+          target: _gid,
+          isGroup: true,
+          submission: submission,
+        );
+        if (!mounted) return;
+      }
+      if (result == null || result['error'] != null || result['pending'] is! bool) {
+        _showSnack(requestQuizError(l10n, result?['error'], l10n.groupProfileJoinFailed));
       } else if (result['pending'] == true) {
-        setState(() => _joinPending = true);
-        _showSnack(l10n.groupProfileJoinPending);
+        final remaining = result['attempts_remaining'];
+        setState(() {
+          _joinPending = true;
+          _quizRetries = remaining is int ? remaining : 0;
+        });
+        _showSnack(remaining == null ? l10n.groupProfileJoinPending : l10n.requestQuizPending);
       } else {
         setState(() => _isMember = true);
+        unawaited(ChatDataService.instance.loadContactsAndRooms());
         _showSnack(l10n.groupProfileJoinSuccess);
         unawaited(_load());
       }
@@ -892,9 +911,11 @@ class _GroupProfileScreenState extends State<GroupProfileScreen> {
     final Widget icon;
     final VoidCallback? onPressed;
     if (_joinPending) {
-      label = l10n.groupProfileJoinPending;
+      label = _quizRetries > 0
+          ? '${l10n.requestQuizPending} · ${l10n.retry} ($_quizRetries)'
+          : l10n.groupProfileJoinPending;
       icon = const Icon(Symbols.hourglass);
-      onPressed = null;
+      onPressed = _quizRetries > 0 && !_isJoining ? () => _joinGroup(l10n) : null;
     } else if (!TfJoinPolicy.allowsSelfJoin(_joinPolicy)) {
       label = l10n.groupProfileInviteOnly;
       icon = const Icon(Symbols.lock);
