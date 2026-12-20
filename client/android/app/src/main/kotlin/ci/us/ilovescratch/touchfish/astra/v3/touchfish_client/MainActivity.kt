@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var lockScreenChannel: MethodChannel? = null
     private var pendingNotificationRoute: String? = null
+    private var notificationRoutesReady = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,6 +26,7 @@ class MainActivity : FlutterActivity() {
         channel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "takePendingNotificationRoute" -> {
+                    notificationRoutesReady = true
                     result.success(pendingNotificationRoute)
                     pendingNotificationRoute = null
                 }
@@ -37,18 +39,23 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "configureBackgroundService" -> {
+                    val communityId = call.argument<String>("communityId")
                     val uid = call.argument<Number>("uid")?.toLong()
                     val password = call.argument<String>("password")
                     val baseUrl = call.argument<String>("baseUrl")
-                    if (uid == null || uid <= 0 || password.isNullOrEmpty() || baseUrl.isNullOrEmpty()) {
-                        result.error("BAD_ARG", "uid, password and baseUrl required", null)
+                    if (communityId.isNullOrBlank() || uid == null || uid <= 0 ||
+                        password.isNullOrEmpty() || baseUrl.isNullOrBlank()
+                    ) {
+                        NativeNotificationConfig.clear(this)
+                        result.error("BAD_ARG", "communityId, uid, password and baseUrl required", null)
                     } else {
-                        NativeNotificationConfig.save(this, uid, password, baseUrl)
+                        NativeNotificationConfig.save(this, NotificationScope(communityId, uid), password, baseUrl)
                         result.success(true)
                     }
                 }
                 "clearBackgroundServiceConfig" -> {
                     NativeNotificationConfig.clear(this)
+                    BackgroundNotificationService.stop(this)
                     result.success(true)
                 }
                 "saveFileToDownloads" -> {
@@ -98,18 +105,26 @@ class MainActivity : FlutterActivity() {
         dispatchNotificationIntent(intent)
     }
 
+    override fun shouldHandleDeeplinking(): Boolean {
+        // Let Dart restore the target community before GoRouter sees the room.
+        val data = intent?.data
+        if (data?.scheme == "touchfish" && data.path?.startsWith("/chat/") == true) return false
+        return super.shouldHandleDeeplinking()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
-        super.onNewIntent(intent)
         setIntent(intent)
+        super.onNewIntent(intent)
         dispatchNotificationIntent(intent)
     }
 
     private fun dispatchNotificationIntent(intent: android.content.Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme != "touchfish" || data.path?.startsWith("/chat/") != true) return
-        val route = data.path ?: return
-        pendingNotificationRoute = route
-        channel?.invokeMethod("openNotificationRoute", route)
+        val route = NotificationTarget.parse(intent?.dataString)?.route ?: return
+        if (notificationRoutesReady) {
+            channel?.invokeMethod("openNotificationRoute", route)
+        } else {
+            pendingNotificationRoute = route
+        }
     }
 
     /**

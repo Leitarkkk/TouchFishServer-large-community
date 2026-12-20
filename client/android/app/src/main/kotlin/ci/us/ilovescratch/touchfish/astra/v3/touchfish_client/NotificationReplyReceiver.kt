@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.RemoteInput
 
 class NotificationReplyReceiver : BroadcastReceiver() {
@@ -12,36 +14,41 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             ?.getCharSequence(BackgroundNotificationService.REPLY_INPUT_KEY)
             ?.toString()
             ?.trim()
-        val roomId = intent.getStringExtra(BackgroundNotificationService.EXTRA_ROOM_ID)
+        val target = NotificationTarget.parse(intent.dataString) ?: return
         val notificationId = intent.getIntExtra(
             BackgroundNotificationService.EXTRA_NOTIFICATION_ID,
             -1,
         )
-        if (text.isNullOrEmpty() || roomId.isNullOrEmpty() || notificationId < 0) return
+        if (text.isNullOrEmpty() || notificationId < 0) return
+        val config = NativeNotificationConfig.load(context, target.scope) ?: return
 
         val pendingResult = goAsync()
         Thread {
-            try {
-                val sent = TouchFishApiClient(context.applicationContext).sendMessage(
-                    roomId,
-                    text,
-                    "c${System.nanoTime()}",
-                )
-                val manager = context.getSystemService(NotificationManager::class.java)
-                if (sent) {
-                    manager.cancel(notificationId)
-                } else {
-                    manager.notify(
-                        notificationId,
-                        BackgroundNotificationService.buildReplyFailedNotification(
-                            context,
-                            roomId,
+            val sent = try {
+                TouchFishApiClient(config).sendMessage(target.roomId, text, "c${System.nanoTime()}")
+            } catch (_: Exception) {
+                false
+            }
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    if (!config.isCurrent()) return@post
+                    val manager = context.getSystemService(NotificationManager::class.java)
+                    if (sent) {
+                        manager.cancel(target.tag, notificationId)
+                    } else {
+                        manager.notify(
+                            target.tag,
                             notificationId,
-                        ),
-                    )
+                            BackgroundNotificationService.buildReplyFailedNotification(
+                                context,
+                                target,
+                                notificationId,
+                            ),
+                        )
+                    }
+                } finally {
+                    pendingResult.finish()
                 }
-            } finally {
-                pendingResult.finish()
             }
         }.start()
     }

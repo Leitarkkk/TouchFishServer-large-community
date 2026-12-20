@@ -27,6 +27,7 @@ class BackgroundNotificationService : Service() {
         private const val SERVICE_CHANNEL_ID = "touchfish_background"
         private const val MESSAGE_CHANNEL_ID = "touchfish_messages"
         private const val SERVICE_NOTIFICATION_ID = 1001
+        private const val SUMMARY_NOTIFICATION_ID = 9001
         private const val FLUTTER_PREFS = "FlutterSharedPreferences"
         private const val STATE_PREFS = "touchfish_background_state"
         private const val KEY_LEVEL = "flutter.notificationLevel"
@@ -44,7 +45,6 @@ class BackgroundNotificationService : Service() {
         const val ACTION_START = "ci.us.ilovescratch.touchfish.astra.v3.touchfish_client.START_BACKGROUND"
         const val ACTION_STOP = "ci.us.ilovescratch.touchfish.astra.v3.touchfish_client.STOP_BACKGROUND"
         const val REPLY_INPUT_KEY = "touchfish_inline_reply"
-        const val EXTRA_ROOM_ID = "room_id"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
 
         private val running = AtomicBoolean(false)
@@ -68,6 +68,8 @@ class BackgroundNotificationService : Service() {
         }
 
         fun stop(context: Context) {
+            running.set(false)
+            NativeNotificationConfig.invalidatePendingRequests()
             context.stopService(
                 Intent(context, BackgroundNotificationService::class.java)
                     .setAction(ACTION_STOP),
@@ -76,7 +78,7 @@ class BackgroundNotificationService : Service() {
 
         fun buildReplyFailedNotification(
             context: Context,
-            roomId: String,
+            target: NotificationTarget,
             notificationId: Int,
         ): Notification {
             ensureChannels(context)
@@ -84,31 +86,39 @@ class BackgroundNotificationService : Service() {
                 context,
                 title = "回复发送失败",
                 text = "点按进入会话后重试",
-                roomId = roomId,
+                target = target,
                 notificationId = notificationId,
             ).build()
+        }
+
+        private fun openPendingIntent(
+            context: Context,
+            target: NotificationTarget,
+            notificationId: Int,
+        ): PendingIntent {
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.parse(target.uri)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                notificationId,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         private fun messageNotificationBuilder(
             context: Context,
             title: String,
             text: String,
-            roomId: String,
+            target: NotificationTarget,
             notificationId: Int,
         ): NotificationCompat.Builder {
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                data = Uri.parse("touchfish:///chat/$roomId")
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val openPendingIntent = PendingIntent.getActivity(
-                context,
-                notificationId,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
             val replyIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
-                putExtra(EXTRA_ROOM_ID, roomId)
+                // Extras are not part of PendingIntent identity. Never retarget an old reply.
+                data = Uri.parse(target.uri)
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             }
             val replyPendingIntent = PendingIntent.getBroadcast(
@@ -135,7 +145,7 @@ class BackgroundNotificationService : Service() {
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(openPendingIntent)
+                .setContentIntent(openPendingIntent(context, target, notificationId))
                 .setAutoCancel(true)
                 .addAction(replyAction)
         }
@@ -169,7 +179,7 @@ class BackgroundNotificationService : Service() {
 
     private data class MessageNotification(
         val identity: String,
-        val roomId: String,
+        val target: NotificationTarget,
         val title: String,
         val content: String,
         val timestamp: Double,
@@ -178,6 +188,7 @@ class BackgroundNotificationService : Service() {
     private lateinit var flutterPrefs: SharedPreferences
     private lateinit var statePrefs: SharedPreferences
     private val polling = AtomicBoolean(false)
+    private var destroyed = false
     private val handler = Handler(Looper.getMainLooper())
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -230,16 +241,19 @@ class BackgroundNotificationService : Service() {
     }
 
     private fun poll() {
+        val config = NativeNotificationConfig.load(this) ?: return
         if (!flutterPrefs.getBoolean(KEY_SYSTEM, true) ||
             !polling.compareAndSet(false, true)
         ) return
         val nowMs = System.currentTimeMillis()
-        val storedMs = statePrefs.getLong(KEY_LAST_FETCH_MS, 0L)
+        val fetchKey = "$KEY_LAST_FETCH_MS:${config.scope.tag}"
+        val shownKey = "$KEY_SHOWN_IDS:${config.scope.tag}"
+        val storedMs = statePrefs.getLong(fetchKey, 0L)
 
         // 前台由 WS 实时推送负责展示
         // 这里只推进游标
         if (isAppForeground()) {
-            statePrefs.edit().putLong(KEY_LAST_FETCH_MS, nowMs).apply()
+            statePrefs.edit().putLong(fetchKey, nowMs).apply()
             polling.set(false)
             return
         }
@@ -254,20 +268,26 @@ class BackgroundNotificationService : Service() {
 
         Thread {
             try {
-                val notifications = TouchFishApiClient(applicationContext)
+                val notifications = TouchFishApiClient(config)
                     .queryNotificationsAfter(sinceSeconds) ?: return@Thread
-                val shown = shownIds()
-                val parsed = parseMessages(notifications)
+                val shown = shownIds(shownKey)
+                val parsed = parseMessages(notifications, config.scope)
                     .filter { it.identity !in shown }
-                if (parsed.isNotEmpty()) {
-                    showForLevel(parsed, flutterPrefs.getString(KEY_LEVEL, "2") ?: "2")
-                    markShown(parsed.map { it.identity })
+                val checkpointMs = newestTimestamp(notifications)?.times(1000)?.toLong() ?: nowMs
+                // Config updates and publication run on the same looper. An old poll
+                // must neither display messages nor advance the new account's cursor.
+                handler.post {
+                    if (destroyed || !config.isCurrent() || isAppForeground()) return@post
+                    try {
+                        if (parsed.isNotEmpty()) {
+                            showForLevel(parsed, flutterPrefs.getString(KEY_LEVEL, "2") ?: "2")
+                            markShown(shownKey, parsed.map { it.identity })
+                        }
+                        statePrefs.edit().putLong(fetchKey, maxOf(windowStartMs, checkpointMs)).apply()
+                    } catch (error: Exception) {
+                        Log.w(TAG, "notification error", error)
+                    }
                 }
-                val newestSeconds = newestTimestamp(notifications)
-                val checkpointMs = newestSeconds?.times(1000)?.toLong() ?: nowMs
-                statePrefs.edit()
-                    .putLong(KEY_LAST_FETCH_MS, maxOf(windowStartMs, checkpointMs))
-                    .apply()
             } catch (error: Exception) {
                 Log.w(TAG, "poll error", error)
             } finally {
@@ -276,22 +296,22 @@ class BackgroundNotificationService : Service() {
         }.start()
     }
 
-    private fun shownIds(): Set<String> =
-        statePrefs.getStringSet(KEY_SHOWN_IDS, emptySet()) ?: emptySet()
+    private fun shownIds(key: String): Set<String> =
+        statePrefs.getStringSet(key, emptySet()) ?: emptySet()
 
-    private fun markShown(identities: List<String>) {
+    private fun markShown(key: String, identities: List<String>) {
         if (identities.isEmpty()) return
-        val merged = shownIds().toMutableSet()
+        val merged = shownIds(key).toMutableSet()
         merged.addAll(identities)
         val trimmed = if (merged.size > MAX_SHOWN_IDS) {
             merged.toList().takeLast(MAX_SHOWN_IDS).toSet()
         } else {
             merged
         }
-        statePrefs.edit().putStringSet(KEY_SHOWN_IDS, trimmed).apply()
+        statePrefs.edit().putStringSet(key, trimmed).apply()
     }
 
-    private fun parseMessages(items: JSONArray): List<MessageNotification> {
+    private fun parseMessages(items: JSONArray, scope: NotificationScope): List<MessageNotification> {
         val result = mutableListOf<MessageNotification>()
         for (index in 0 until items.length()) {
             val item = items.optJSONObject(index) ?: continue
@@ -309,16 +329,16 @@ class BackgroundNotificationService : Service() {
                 sender.startsWith("U") -> sender
                 else -> ""
             }
-            if (roomId.isEmpty()) continue
+            if (!NotificationTarget.roomPattern.matches(roomId)) continue
             val timestamp = item.optDouble(
                 "time_stamp",
                 outerInfo.optDouble("time_stamp", System.currentTimeMillis() / 1000.0),
             )
-            val mid = info.optLong("mid", -1)
+            val mid = info.optString("mid", outerInfo.optString("mid")).toLongOrNull()?.takeIf { it > 0 }
             result.add(
                 MessageNotification(
-                    identity = if (mid > 0) "$roomId:$mid" else "$roomId:$timestamp:${info.optString("content")}",
-                    roomId = roomId,
+                    identity = if (mid != null) "$roomId:$mid" else "$roomId:$timestamp:${info.optString("content")}",
+                    target = NotificationTarget(scope, roomId, mid),
                     title = info.optString("title", if (roomId.startsWith("G")) "群聊消息" else "新消息"),
                     content = info.optString("content", "新消息"),
                     timestamp = timestamp,
@@ -348,23 +368,26 @@ class BackgroundNotificationService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         when (level) {
             "1" -> {
-                val roomCount = messages.map { it.roomId }.toSet().size
+                val latest = messages.maxBy { it.timestamp }.target
+                val roomCount = messages.map { it.target.tag }.toSet().size
                 manager.notify(
-                    9001,
+                    latest.scope.tag,
+                    SUMMARY_NOTIFICATION_ID,
                     NotificationCompat.Builder(this, MESSAGE_CHANNEL_ID)
                         .setContentTitle("TouchFish")
                         .setContentText("$roomCount 个会话发来了 ${messages.size} 条消息")
                         .setSmallIcon(R.drawable.ic_notification)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setContentIntent(openPendingIntent(this, latest, SUMMARY_NOTIFICATION_ID))
                         .setAutoCancel(true)
                         .build(),
                 )
             }
             "2" -> messages
-                .groupBy { it.roomId }
+                .groupBy { it.target.tag }
                 .mapValues { (_, values) -> values.maxBy { it.timestamp } }
                 .values
-                .forEach { message -> showMessage(manager, message, stableId("room:${message.roomId}")) }
+                .forEach { message -> showMessage(manager, message, stableId("room:${message.target.roomId}")) }
             else -> messages.forEach { message ->
                 showMessage(manager, message, stableId(message.identity))
             }
@@ -377,18 +400,20 @@ class BackgroundNotificationService : Service() {
         notificationId: Int,
     ) {
         manager.notify(
+            message.target.tag,
             notificationId,
             messageNotificationBuilder(
                 this,
                 message.title,
                 message.content,
-                message.roomId,
+                message.target,
                 notificationId,
             ).build(),
         )
     }
 
     override fun onDestroy() {
+        destroyed = true
         running.set(false)
         handler.removeCallbacks(pollRunnable)
         super.onDestroy()
