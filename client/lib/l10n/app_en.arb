@@ -1083,6 +1083,8 @@
     }
   },
   "aboutAppInfoSection": "Application Information",
+  "aboutServerLicense": "Server license",
+  "aboutLicenseIssuer": "Issued by",
   "aboutPackageName": "Package Name",
   "aboutVersion": "Version",
   "aboutBuildNumber": "Build Number",
@@ -2704,6 +2706,7 @@
   "adminThemeEditor": "Theme & Welcome",
   "adminThemeEditorDescription": "Customize brand colors, welcome layouts, copy, background and Lottie animation",
   "adminThemePresets": "Presets",
+  "adminThemePresetsLocked": "Presets require Pro. You can still edit the theme manually.",
   "adminThemePresetDefault": "Default",
   "adminThemePresetOcean": "Ocean",
   "adminThemePresetForest": "Forest",

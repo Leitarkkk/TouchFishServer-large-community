@@ -5560,6 +5560,18 @@ abstract class AppLocalizations {
   /// **'Application Information'**
   String get aboutAppInfoSection;
 
+  /// No description provided for @aboutServerLicense.
+  ///
+  /// In en, this message translates to:
+  /// **'Server license'**
+  String get aboutServerLicense;
+
+  /// No description provided for @aboutLicenseIssuer.
+  ///
+  /// In en, this message translates to:
+  /// **'Issued by'**
+  String get aboutLicenseIssuer;
+
   /// No description provided for @aboutPackageName.
   ///
   /// In en, this message translates to:
@@ -12687,6 +12699,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Presets'**
   String get adminThemePresets;
+
+  /// No description provided for @adminThemePresetsLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Presets require Pro. You can still edit the theme manually.'**
+  String get adminThemePresetsLocked;
 
   /// No description provided for @adminThemePresetDefault.
   ///

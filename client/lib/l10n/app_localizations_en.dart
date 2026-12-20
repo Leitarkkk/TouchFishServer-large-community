@@ -3004,6 +3004,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutAppInfoSection => 'Application Information';
 
   @override
+  String get aboutServerLicense => 'Server license';
+
+  @override
+  String get aboutLicenseIssuer => 'Issued by';
+
+  @override
   String get aboutPackageName => 'Package Name';
 
   @override
@@ -6972,6 +6978,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adminThemePresets => 'Presets';
+
+  @override
+  String get adminThemePresetsLocked =>
+      'Presets require Pro. You can still edit the theme manually.';
 
   @override
   String get adminThemePresetDefault => 'Default';

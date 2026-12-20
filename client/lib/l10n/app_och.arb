@@ -1064,6 +1064,8 @@
     }
   },
   "aboutAppInfoSection": "應用之資",
+  "aboutServerLicense": "伺服器之授權",
+  "aboutLicenseIssuer": "授權者",
   "aboutPackageName": "包名",
   "aboutVersion": "版本",
   "aboutBuildNumber": "建號",
@@ -2591,6 +2593,7 @@
   "adminThemeEditor": "主題與歡迎頁",
   "adminThemeEditorDescription": "自訂品牌配色、歡迎頁佈局、文案、背景與 Lottie 動效",
   "adminThemePresets": "預設",
+  "adminThemePresetsLocked": "預設須得 Pro 之許，仍可自行調色改式。",
   "adminThemePresetDefault": "預設紫",
   "adminThemePresetOcean": "滄海藍",
   "adminThemePresetForest": "山林綠",

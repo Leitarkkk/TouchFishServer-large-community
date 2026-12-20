@@ -596,6 +596,46 @@ class TfThemeSaveResult {
   );
 }
 
+/// Display metadata from the selected server, never proof of entitlement.
+class TfServerLicense {
+  final String version;
+  final String? issuer;
+  final String edition;
+  final bool themePresets;
+
+  const TfServerLicense._(
+    this.version,
+    this.issuer,
+    this.edition,
+    this.themePresets,
+  );
+
+  static TfServerLicense? parse(Object? raw) {
+    if (raw is! Map || raw['version'] != 'V5') return null;
+    final edition = raw['edition'];
+    if (edition != 'Community' && edition != 'Pro') return null;
+    final issuer = raw['issuer'];
+    if (issuer != null || edition == 'Pro') {
+      if (issuer is! String ||
+          issuer.isEmpty ||
+          issuer.trim() != issuer ||
+          issuer.runes.length > 80 ||
+          RegExp(
+            r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]',
+          ).hasMatch(issuer)) {
+        return null;
+      }
+    }
+    final features = raw['features'];
+    return TfServerLicense._(
+      raw['version'],
+      issuer,
+      edition,
+      edition == 'Pro' && features is Map && features['theme_presets'] == true,
+    );
+  }
+}
+
 class TfServerConfig {
   final bool captcha;
   final String captchaProvider;
@@ -662,6 +702,7 @@ class TfServerConfig {
   final List<Map<String, dynamic>> iceServers;
   final TfFeatureFlags features;
   final List<TfSettingSpec> settingsSpec;
+  final TfServerLicense? license;
 
   /// 主题配置（管理端查询 / 保存返回；公开 /info 不下发）
   final TfThemeConfig theme;
@@ -724,6 +765,7 @@ class TfServerConfig {
     this.iceServers = const [],
     this.features = const TfFeatureFlags(),
     this.settingsSpec = const [],
+    this.license,
     this.theme = TfThemeConfig.builtIn,
     this.themeVersion = 1,
     this.themeUpdatedBy,
@@ -797,6 +839,7 @@ class TfServerConfig {
     }
 
     return TfServerConfig(
+      license: TfServerLicense.parse(json['license']),
       captcha: json['captcha'] as bool? ?? false,
       captchaProvider: json['captcha_provider'] as String? ?? 'image',
       captchaSiteKey: json['captcha_site_key'] as String? ?? '',

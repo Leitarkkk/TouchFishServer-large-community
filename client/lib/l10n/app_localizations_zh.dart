@@ -2862,6 +2862,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aboutAppInfoSection => '应用信息';
 
   @override
+  String get aboutServerLicense => '服务器授权';
+
+  @override
+  String get aboutLicenseIssuer => '授权方';
+
+  @override
   String get aboutPackageName => '包名';
 
   @override
@@ -6621,6 +6627,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get adminThemePresets => '预设';
+
+  @override
+  String get adminThemePresetsLocked => '使用预设需 Pro 授权。你仍可手动编辑主题。';
 
   @override
   String get adminThemePresetDefault => '默认紫';

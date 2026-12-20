@@ -2857,6 +2857,12 @@ class AppLocalizationsOch extends AppLocalizations {
   String get aboutAppInfoSection => '應用之資';
 
   @override
+  String get aboutServerLicense => '伺服器之授權';
+
+  @override
+  String get aboutLicenseIssuer => '授權者';
+
+  @override
   String get aboutPackageName => '包名';
 
   @override
@@ -6605,6 +6611,9 @@ class AppLocalizationsOch extends AppLocalizations {
 
   @override
   String get adminThemePresets => '預設';
+
+  @override
+  String get adminThemePresetsLocked => '預設須得 Pro 之許，仍可自行調色改式。';
 
   @override
   String get adminThemePresetDefault => '預設紫';
