@@ -64,6 +64,23 @@ def test_normalize_legal_scrubs_tampered_config_values():
     assert cleaned["company_name"] == "合法公司名称"
 
 
+@pytest.mark.parametrize("field, value", [
+    ("company_name", "bad\ud800name"),
+    ("terms_url", "https://example.org/\udcff"),
+])
+def test_invalid_unicode_cannot_break_public_info(field, value):
+    h = Harness({"legal": {field: value, "icp_number": VALID["icp_number"]}})
+    try:
+        response = h.client.get("/info")
+        assert response.status_code == 200
+        legal = response.get_json()["legal"]
+        assert legal[field] == "" and legal["icp_number"] == VALID["icp_number"]
+        with pytest.raises(ValueError):
+            cu.validate_legal({field: value})
+    finally:
+        h.close()
+
+
 def test_unknown_field_and_non_object_rejected():
     with pytest.raises(ValueError):
         cu.validate_legal({"hack": "x"})

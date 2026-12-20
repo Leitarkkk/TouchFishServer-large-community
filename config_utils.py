@@ -186,6 +186,8 @@ def _validate_single_legal_field(key, value):
         raise ValueError("legal value too long")
     if _has_control_chars(value):
         raise ValueError("legal value contains control characters")
+    # Escaped lone surrogates can be decoded from JSON but cannot be served as UTF-8.
+    value.encode("utf-8")
     if value:
         if key == "icp_number" and not ICP_RE.match(value):
             raise ValueError("invalid icp_number")
