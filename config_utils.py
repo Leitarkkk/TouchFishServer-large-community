@@ -305,6 +305,8 @@ def _theme_text(field, value, max_length, allow_newlines=False):
         raise ThemeValidationError(field, "too long (max {})".format(max_length))
     for char in value:
         code = ord(char)
+        if 0xd800 <= code <= 0xdfff:
+            raise ThemeValidationError(field, "invalid Unicode character")
         if code == 0x7f or (code < 0x20 and not (
                 allow_newlines and char in ("\n", "\t"))):
             raise ThemeValidationError(field, "contains control characters")

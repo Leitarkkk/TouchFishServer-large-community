@@ -1,5 +1,8 @@
 import copy
+import hashlib
 import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -301,6 +304,49 @@ def test_etag_negotiation_returns_304_when_unchanged(h):
     assert stale.status_code == 200
 
 
+def test_theme_etag_matches_body_across_concurrent_cache_replacement(h):
+    warm = h.client.get("/client/theme")
+    handler = h.app.view_functions["client_theme"].__code__
+    replaced = []
+
+    def replace_cache():
+        cfg = h.config()
+        cfg.update(theme_version=2, theme={"brand": {"app_name": "Updated"}})
+        h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+        return h.app.test_client().get("/client/theme")
+
+    # Pause the cache hit as soon as it has a local body, without sleeps or
+    # relying on a source line number. A second request publishes a new pair.
+    def trace(frame, event, arg):
+        if frame.f_code is not handler:
+            return None
+        if event == "line" and not replaced and "body" in frame.f_locals:
+            replaced.append(pool.submit(replace_cache).result(timeout=5))
+        return trace
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace)
+            hit = h.client.get("/client/theme")
+        finally:
+            sys.settrace(previous)
+    assert hit.data == warm.data
+    assert replaced[0].get_json()["version"] == 2
+    for response in (hit, replaced[0]):
+        assert response.headers["ETag"] == '"' + hashlib.sha256(response.data).hexdigest() + '"'
+
+
+def test_web_client_can_read_etag_on_fresh_and_revalidated_themes(h):
+    headers = {"Origin": "https://client.example"}
+    for status in (200, 304):
+        resp = h.client.get("/client/theme", headers=headers)
+        assert resp.status_code == status
+        exposed = resp.headers.get("Access-Control-Expose-Headers", "")
+        assert "etag" in {key.strip().lower() for key in exposed.split(",")}
+        headers["If-None-Match"] = resp.headers["ETag"]
+
+
 def test_theme_payload_is_cached_until_config_changes(h, monkeypatch):
     uid, pwd = _root(h)
     calls = {"n": 0}
@@ -429,6 +475,28 @@ def test_save_failure_does_not_increment_version(h, monkeypatch):
     assert cfg["theme"]["brand"]["app_name"] == "Before"
 
 
+def test_theme_uploads_survive_expiry_only_while_in_use(h):
+    uid, pwd = _root(h)
+    h.files.create_file_db()
+    web.file.ensure_storage_dirs(h.port_api)
+
+    def upload(name):
+        return web.file.upload_file(h.port_api, uid, name.encode(), name, h.files)
+
+    logo, background, unused = map(upload, ("logo.png", "bg.jpg", "unused.jpg"))
+    theme = {
+        "brand": {"logo_url": f"/file/get_file/{logo}"},
+        "welcome": {"background_image_url": f"/file/get_file/{background}"},
+    }
+    assert _update_theme(h, uid, pwd, theme)["theme_version"] == 2
+    assert web.file.collect_expired(h.port_api, h.stickers, h.files, 0) == [unused]
+    assert h.files.file_exists(logo) and h.files.file_exists(background)
+
+    assert _update_theme(h, uid, pwd, {"welcome": {"background_image_url": ""}})["theme_version"] == 3
+    assert web.file.collect_expired(h.port_api, h.stickers, h.files, 0) == [background]
+    assert h.files.file_exists(logo)
+
+
 def test_query_server_settings_exposes_theme_and_metadata(h):
     uid, pwd = _root(h)
     _update_theme(h, uid, pwd, {"welcome": {"title": "Hello"}})
@@ -439,6 +507,20 @@ def test_query_server_settings_exposes_theme_and_metadata(h):
     # 普通 /info 不携带大体积主题数据
     info = h.client.get("/info").get_json()
     assert "theme" not in info
+
+
+def test_unencodable_pasted_text_does_not_break_theme_read_or_save(h):
+    uid, pwd = _root(h)
+    cfg = h.config()
+    cfg["theme"] = {"welcome": {"title": "broken\ud800", "subtitle": "ok"}}
+    h.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+    response = h.client.get("/client/theme")
+    assert response.status_code == 200
+    welcome = response.get_json()["theme"]["welcome"]
+    assert welcome["title"] == "" and welcome["subtitle"] == "ok"
+    failure = _update_theme(h, uid, pwd, cfg["theme"])
+    assert h.last_status == 400
+    assert failure["field"] == "theme.welcome.title"
 
 
 def test_tampered_config_theme_is_scrubbed_on_read(h):

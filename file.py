@@ -13,7 +13,9 @@ import hashlib
 from file_types import content_type_for, detect_file_type, is_valid_file_hash
 import threading
 import oss_store
-from json_store import file_lock
+from config_utils import normalize_theme
+from json_store import file_lock, read_json
+from urllib.parse import urlsplit
 
 try:
     from PIL import Image, ImageOps
@@ -416,8 +418,11 @@ def clean_user_files(port_api : int, uid : int, file_cursor : FileDb):
 
 def collect_expired(port_api: int, sticker_cursor,  file_cursor: FileDb,
                     file_last_time: float = 0.0, ref_last_time: float = -1):
-    """回收过期文件（贴图不参与自动删除）"""
+    """回收过期文件（贴图、当前主题使用中的本地图片不参与自动删除）。"""
     deleted = []
+    config_path = os.path.join("res", str(port_api), "config.json")
+    config_stamp = None
+    theme_paths = set()
     for hashes in file_cursor.collect_expired_hashes(file_last_time, ref_last_time):
         if sticker_cursor.query_hash_exist(hashes):
             continue
@@ -426,6 +431,20 @@ def collect_expired(port_api: int, sticker_cursor,  file_cursor: FileDb,
         target_path = file_path(port_api, hashes)
         with _storage_lock(port_api, "blob", hashes):
             if not file_cursor.should_collect(hashes, file_last_time, ref_last_time):
+                continue
+            # 主题图片不在消息引用表中。回收前复核最新配置，不用带 TTL 的旧值，
+            # 也不为每个候选文件反复解析同一份 Lottie。读配置失败则中止本轮回收。
+            stat = os.stat(config_path)
+            stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            if stamp != config_stamp:
+                theme = normalize_theme(read_json(config_path).get("theme"))
+                theme_paths = {
+                    urlsplit(url).path for url in (
+                        theme["brand"]["logo_url"], theme["welcome"]["background_image_url"]
+                    ) if url.startswith("/")
+                }
+                config_stamp = stamp
+            if f"/file/get_file/{hashes}" in theme_paths:
                 continue
             file_cursor.delete_blob_relations(hashes)
             _remove_media_locked(port_api, hashes, file_cursor)

@@ -4208,25 +4208,29 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     # 公开高频接口：按原始 theme 对象身份 + 版本缓存规范化结果、响应体与 ETag，
     # 避免每次请求都重新扫描/序列化可能达 512KB 的 Lottie。
-    theme_payload_cache = {"raw": None, "version": None, "body": None, "etag": None}
+    # 整体发布快照，避免并发请求读到旧响应体和新 ETag。
+    theme_payload_cache = (None, None, None, None)
 
     @app.route("/client/theme")
     def client_theme():
+        nonlocal theme_payload_cache
         cfg = read_config()
         raw_theme = cfg.get("theme")
         version = normalize_theme_version(cfg.get("theme_version"))
-        cache = theme_payload_cache
-        if cache["raw"] is not raw_theme or cache["version"] != version:
+        cached_raw, cached_version, body, etag = theme_payload_cache
+        if cached_raw is not raw_theme or cached_version != version:
             payload = {"version": version, "theme": normalize_theme(raw_theme)}
             body = json.dumps(
                 payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
             etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
-            cache.update(raw=raw_theme, version=version, body=body, etag=etag)
-        body = cache["body"]
-        etag = cache["etag"]
+            theme_payload_cache = (raw_theme, version, body, etag)
         # no-cache：允许缓存但每次都必须带 ETag 回源协商，保存后客户端/代理立即可见新版本
-        headers = {"ETag": etag, "Cache-Control": "no-cache"}
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+            "Access-Control-Expose-Headers": "ETag",
+        }
         if _etag_matches(flask_request.headers.get("If-None-Match"), etag):
             return Response(status=304, headers=headers)
         return Response(body, status=200, mimetype="application/json", headers=headers)
