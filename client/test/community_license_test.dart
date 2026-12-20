@@ -10,6 +10,7 @@ import 'package:touchfish_client/l10n/app_localizations.dart';
 import 'package:touchfish_client/screens/about_screen.dart';
 import 'package:touchfish_client/screens/theme_editor_screen.dart';
 import 'package:touchfish_client/services/api/tf_api_client.dart';
+import 'package:touchfish_client/services/community_service.dart';
 
 const pro = {
   'version': 'V5',
@@ -40,8 +41,9 @@ void serveInfo(Map<String, dynamic> Function() response) {
 }
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await CommunityService.instance.init();
     PackageInfo.setMockInitialValues(
       appName: 'Test',
       packageName: 'touchfish_client',

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:touchfish_client/services/api/tf_api_client.dart';
+import 'package:touchfish_client/services/community_service.dart';
 
 void main() {
   final python = Platform.environment['TF_TEST_PYTHON'];
@@ -48,6 +49,7 @@ void main() {
           }),
         ],
       });
+      await CommunityService.instance.init();
       final api = TfApiClient.instance;
       final int owner = data['owner'], guest = data['guest'], gid = data['gid'];
       final String password = data['password'];
