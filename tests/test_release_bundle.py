@@ -42,6 +42,7 @@ def repo(tmp_path, monkeypatch):
     work.mkdir()
     git(work, 'init', '-q')
     for name in ('main.py', 'web.py', 'requirements.txt', 'db/tool.py', 'gateway/edge_gateway.mjs',
+                 'docs/api/directory-v1.json', 'requirements-moderation.txt',
                  'client/lib/main.dart', 'client/pubspec.lock', 'client/CLA.md', 'client/LICENSE',
                  'client/.github/workflows/build.yml', 'client/android/app/src/main/res/icon.png',
                  'client/CONTRIBUTING.md', 'client/assets/font/LICENSE.txt', 'tools/release_bundle.py',
@@ -145,6 +146,8 @@ def test_preflight_blocks_missing_server_rights_not_internal_review(repo):
     ('CHANGELOG.md', f'## [9.9.9]\n## [{VERSION}]\n`0.6.0+53`\n'),
     ('docs/release/contracts.md', None),
     ('client/LICENSE', ''),
+    ('docs/api/directory-v1.json', None),
+    ('requirements-moderation.txt', ''),
 ])
 def test_build_requires_matching_version_changelog_and_release_materials(repo, name, replacement):
     if replacement is None:
@@ -172,6 +175,7 @@ def test_refuse_dirty_tracked_tree(repo, staged):
     'logs/export.txt', 'client/lib/Config.PEM', r'client\lib\..\bad.py',
     'main.PY', 'NUL.py', 'client/.env.py', 'docs/release/MANIFEST.json',
     'config.yaml', 'docs/server_config.yml', 'client/android/local.properties',
+    'docs/api/other.json', 'private/requirements-moderation.txt',
 ])
 def test_unsafe_tracked_name_blocks_build_instead_of_silently_omitting(repo, name):
     target = repo / name

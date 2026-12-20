@@ -15,6 +15,7 @@ VERSION_FILE = 'docs/release/VERSION'
 MAX_BYTES = 64 * 1024 * 1024
 REQUIRED = (
     VERSION_FILE, 'CHANGELOG.md', 'main.py', 'web.py', 'requirements.txt', 'db/tool.py',
+    'docs/api/directory-v1.json', 'requirements-moderation.txt',
     'gateway/edge_gateway.mjs', 'client/lib/main.dart', 'client/pubspec.yaml', 'client/pubspec.lock',
     'client/LICENSE', 'client/CONTRIBUTING.md', 'client/CLA.md', 'client/assets/font/LICENSE.txt',
     'docs/api/info.md', 'docs/release/README.md', 'docs/release/operations.md',
@@ -34,6 +35,7 @@ SOURCE_NAMES = {
 }
 SPECIAL_FILES = {
     VERSION_FILE, 'client/web/manifest.json', 'client/.devin/wiki.json',
+    'docs/api/directory-v1.json', 'requirements-moderation.txt',
     'client/android/gradle.properties', 'client/android/gradle/wrapper/gradle-wrapper.properties',
     'client/android/key.properties.example', 'client/analysis_options.yaml', 'client/l10n.yaml',
     'client/devtools_options.yaml', 'client/pubspec.yaml', 'client/tool/licenses_gen/pubspec.yaml',

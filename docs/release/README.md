@@ -44,6 +44,27 @@ python tools/release_bundle.py verify "dist/review-a/$z"
 - 接收人用**独立可信**的工具副本，核对另一路径获取的审批记录、提交和摘要。不能执行待验包里的程序来证明它自己可信。把 `ZIP` 指向收到的原名文件，`EXPECTED_SHA256` 设为独立获得的小写摘要，运行 `python tools/release_bundle.py verify "$ZIP" --sha256 "${EXPECTED_SHA256:?缺少可信摘要}"`。它校验旁文件、CRC、条目模式、路径、清单覆盖和重编码结果。签名与来源认证不在工具范围内；攻击者能一起替换包和旁文件，单独的校验和不足以证明来源。
 - 校验失败即隔离整对文件并联系制包人重新生成，不修改清单或重写旁文件。成功后才在空的隔离目录解包，禁止自动运行内含工作流。用批准的依赖镜像/缓存复建；Python 清单有范围依赖，须另存解释器、平台和实际解析清单。字节可复现只指源码包，不保证平台二进制可复现。
 
+### 核心链路回归与降级演练
+
+在隔离的测试环境中用仓库声明的依赖、pytest、Flutter 3.38.7 运行，使用临时数据库、回环端口和模拟提供商。不要配置真实云账号。可选 SDK 的离线适配测试另装 `requirements-moderation.txt`；不要将跳过记为通过。
+
+```sh
+python -m pytest -q tests/test_release_gates.py tests/test_release_bundle.py \
+  tests/test_admin_analysis.py tests/test_moderation.py tests/test_moderation_sdks.py \
+  tests/test_community_license.py tests/test_directory.py
+export TF_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+cd client
+PUB_HOSTED_URL=https://pub.flutter-io.cn flutter pub get --enforce-lockfile
+flutter test --no-pub test/community_selector_test.dart test/community_switch_test.dart \
+  test/directory_resolver_test.dart test/request_challenge_api_test.dart
+```
+
+- `/info` 与 `/client/theme` 的公开字段按层对照独立清单。建群策略为 `admin_only` 时，普通用户建群、管理邀请码、修改设置、查询摘要和健康指标、查看与处置举报、导出审计均须返回 403。
+- 并发演练使用 12 个并行客户端，以同一账号向同一群各发 4 条不同消息，每条用同一客户端 ID 重试一次。要求重试返回原 ID，落库序号连续，推送回调与唯一消息一一对应。这是进程内功能演练，不是线上吞吐量承诺。
+- 模拟目录超时，确认当前社区不变、可手动直连；再用两个回环服务验证登录、切换和恢复。让模拟 AI 请求挂起后返回 503，验证故障前、中、后群消息均可存储和推送，摘要失败不影响健康统计。阻塞模拟审核，确认 HTTP 和实时消息仍投递，超时进入人工队列。
+- 上述演练不能替代全量回归、真实网络压测、外部服务验收或设备测试。升级前单独核对[目录](../directory.md)、[问答](../api/challenges.md)、[模型与健康指标](../api/analysis.md)、[举报与审核](../api/reports.md)及[离线授权](../community_license.md)配置。
+
 ## 3. 发布前检查表（逐行附证据，空项视为阻断）
 
 | 负责人 | 必须完成 | 留档 / 否决条件 |
