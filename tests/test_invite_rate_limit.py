@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import pytest
 from community_harness import Harness
 
@@ -20,6 +21,23 @@ def test_failures_over_threshold_return_rate_limited(h):
         assert res["error"] == "INVALID_INVITE_CODE" and h.last_status == 400
     res = _reg(h, "user9", "ZZZZZZZZZZ")
     assert res["error"] == "RATE_LIMITED" and h.last_status == 429
+
+
+def test_storage_errors_do_not_count_as_invalid_invites(h, monkeypatch):
+    root = h.make_user("root_user", stat="root")
+    made = h.post("/admin/invite_codes/create", {"uid": root[0], "password": root[1]})
+
+    def unavailable(*args):
+        raise sqlite3.OperationalError("storage offline")
+
+    with monkeypatch.context() as m:
+        m.setattr(h.invites, "redeem", unavailable)
+        for _ in range(3):
+            res = _reg(h, "retry_user", made["code"])
+            assert h.last_status == 503 and res["error"] == "RESOURCE_UNAVAILABLE"
+    result = _reg(h, "retry_user", made["code"])
+    assert isinstance(result, bytes) and result.endswith(b"True")
+    assert h.invites.get(made["id"])[7] == 1
 
 
 def test_valid_code_also_blocked_once_limited_and_nothing_consumed(h):

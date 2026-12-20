@@ -568,18 +568,18 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             _invite_inflight[key] = inflight + 1
             return True, key
 
-    def _finish_invite_attempt(key, succeeded: bool):
+    def _finish_invite_attempt(key, *, invalid: bool):
         if key is None:
             return
-        now = time.monotonic()
-        cutoff = now - _INVITE_FAIL_WINDOW
         with _invite_fail_lock:
             remaining = _invite_inflight.get(key, 0) - 1
             if remaining > 0:
                 _invite_inflight[key] = remaining
             else:
                 _invite_inflight.pop(key, None)
-            if not succeeded:
+            if invalid:
+                now = time.monotonic()
+                cutoff = now - _INVITE_FAIL_WINDOW
                 dq = _invite_fail_buckets.get(key)
                 if dq is None:
                     dq = deque()
@@ -590,6 +590,24 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 dq.append(now)
                 while len(_invite_fail_buckets) > _INVITE_FAIL_MAX_BUCKETS:
                     _invite_fail_buckets.popitem(last=False)
+
+    def _redeem_invite(ip, cfg, code):
+        if invite_cursor is None:
+            return None, "register_disabled"
+        allowed, key = _acquire_invite_attempt(ip, cfg)
+        if not allowed:
+            return None, "rate_limited"
+        invalid = False
+        try:
+            row = invite_cursor.redeem(invite_codes.hash_code(jwt_secret, code), time.time()) if code else None
+            invalid = row is None
+            return row, "invalid_invite_code" if invalid else None
+        except invite_cursor.dialect.DatabaseError as error:
+            app.logger.warning("Invite storage unavailable: %s", type(error).__name__)
+            return None, "unavailable"
+        finally:
+            # An unavailable store is not evidence of an invalid code.
+            _finish_invite_attempt(key, invalid=invalid)
 
     manager_auths = {"admin", "root"}
     managed_auths = {"user", "banned", "pending", "admin", "root"}
@@ -2216,23 +2234,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
                     return {"success": False, "error": "invite_code_required"}
                 ext_client_ip = flask_request.remote_addr or "127.0.0.1"
-                allowed, attempt_key = _acquire_invite_attempt(ext_client_ip, cfg)
-                if not allowed:
-                    return {"success": False, "error": "rate_limited"}
-                try:
-                    invite_code_norm = invite_codes.normalize_code(raw_invite)
-                    redeemed = (
-                        invite_cursor.redeem(
-                            invite_codes.hash_code(jwt_secret, invite_code_norm),
-                            time.time(),
-                        )
-                        if invite_code_norm
-                        else None
-                    )
-                finally:
-                    _finish_invite_attempt(attempt_key, redeemed is not None)
-                if redeemed is None:
-                    return {"success": False, "error": "invalid_invite_code"}
+                redeemed, error = _redeem_invite(ext_client_ip, cfg, invite_codes.normalize_code(raw_invite))
+                if error:
+                    return {"success": False, "error": error}
 
             def _rollback_ext_invite():
                 nonlocal redeemed
@@ -2853,11 +2857,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return bool_res()[False]
 
         if registration_mode == "invite" and invite_code_norm is None:
-            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
-            if not allowed:
-                return {"success": False, "error": "rate_limited"}
-            _finish_invite_attempt(attempt_key, False)
-            return {"success": False, "error": "invalid_invite_code"}
+            _, error = _redeem_invite(invite_client_ip, cfg, None)
+            return {"success": False, "error": error}
 
         if is_captcha:
             provider = cfg.get("captcha_provider", "image")
@@ -2875,17 +2876,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
         redeemed = None
         if registration_mode == "invite":
-            allowed, attempt_key = _acquire_invite_attempt(invite_client_ip, cfg)
-            if not allowed:
-                return {"success": False, "error": "rate_limited"}
-            try:
-                redeemed = invite_cursor.redeem(
-                    invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
-                    if invite_code_norm else None
-            finally:
-                _finish_invite_attempt(attempt_key, redeemed is not None)
-            if redeemed is None:
-                return {"success": False, "error": "invalid_invite_code"}
+            redeemed, error = _redeem_invite(invite_client_ip, cfg, invite_code_norm)
+            if error:
+                return {"success": False, "error": error}
 
         def _rollback_invite():
             nonlocal redeemed
