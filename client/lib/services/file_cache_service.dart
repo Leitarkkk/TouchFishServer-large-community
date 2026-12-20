@@ -1,5 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/painting.dart' show PaintingBinding;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -65,15 +70,42 @@ class _MinAgeResponse implements FileServiceResponse {
 /// 文件缓存
 /// cache = 擦车！
 class FileCacheService {
-  static FileCacheService? _instance;
-  static FileCacheService get instance => _instance ??= FileCacheService._();
-  FileCacheService._();
+  static final _scopes = <String, FileCacheService>{};
+  static String _active = '';
+  static FileCacheService get instance => _forScope(_active);
+  static FileCacheService _forScope(String scope) =>
+      _scopes.putIfAbsent(scope, () => FileCacheService._(scope));
+  FileCacheService._(String scope)
+      : _cacheKey = scope.isEmpty ? 'touchfish_file_cache'
+          : 'touchfish_file_cache_${sha256.convert(utf8.encode(scope))}';
+  final String _cacheKey;
 
-  static const String _cacheKey = 'touchfish_file_cache';
+  static void selectCommunity(String scope) {
+    if (_active == scope) return;
+    _scopes[_active]?._sizeCheckTimer?.cancel();
+    _active = scope;
+    // Flutter's memory cache keys can be just URLs even with a scoped disk
+    // cache. In a background isolate there may be no painting binding.
+    try {
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
+    } catch (_) {}
+  }
 
   CacheManager? _cacheManager;
   Future<CacheManager?>? _initFuture;
   Timer? _sizeCheckTimer;
+
+  static Future<void> removeCommunity(String scope) async {
+    if (kIsWeb) return;
+    final service = _forScope(scope);
+    service._sizeCheckTimer?.cancel();
+    final manager = await service._ensureCacheManager();
+    await manager?.emptyCache();
+    await manager?.dispose();
+    _scopes.remove(scope);
+  }
 
   /// 默认缓存大小限制（字节）：500MB
   static const int defaultMaxCacheSize = 500 * 1024 * 1024;

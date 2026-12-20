@@ -348,9 +348,31 @@ class MediaProxyService {
     }
   }
 
-  Future<Directory> _cacheDirectory() async {
+  String _scope = '';
+  String get directoryName => _directoryName(_scope);
+  static String _directoryName(String scope) => scope.isEmpty
+      ? 'touchfish_media_proxy'
+      : 'touchfish_media_proxy_${sha256.convert(utf8.encode(scope))}';
+
+  Future<void> selectCommunity(String scope) async {
+    if (_scope == scope) return;
+    await stop();
+    await _clearing;
+    await _trimming;
+    _scope = scope;
+  }
+
+  Future<void> removeCommunity(String scope) async {
+    if (scope == _scope) await stop();
     final temp = await getTemporaryDirectory();
-    final directory = Directory(p.join(temp.path, 'touchfish_media_proxy'));
+    final directory = Directory(p.join(temp.path, _directoryName(scope)));
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  Future<Directory> _cacheDirectory() async {
+    final name = directoryName;
+    final temp = await getTemporaryDirectory();
+    final directory = Directory(p.join(temp.path, name));
     await directory.create(recursive: true);
     return directory;
   }

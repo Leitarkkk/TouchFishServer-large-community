@@ -33,7 +33,7 @@ void main() {
 
   Future<void> waitForMetadata(bool complete) async {
     final dir = Directory(
-      '${(await getTemporaryDirectory()).path}/touchfish_media_proxy',
+      '${(await getTemporaryDirectory()).path}/${proxy.directoryName}',
     );
     for (var i = 0; i < 200; i++) {
       if (await dir.exists()) {
@@ -109,6 +109,30 @@ void main() {
     await source.close(force: true);
     await temp.delete(recursive: true);
   });
+
+  test(
+    'media bytes and removal are isolated for identical remote URLs',
+    () async {
+      final remote = playback.queryParameters['url']!;
+      Future<void> select(String origin) async {
+        await proxy.selectCommunity(origin);
+        playback = Uri.parse(await proxy.resolveUrl(remote));
+      }
+
+      addTearDown(() => proxy.selectCommunity(''));
+      await select('https://a.example');
+      expect(await get('bytes=0-', status: 206), [1, 2, 3, 4, 5, 6]);
+      await waitForMetadata(true);
+      version = '"v2"';
+      await select('https://b.example');
+      expect(await get('bytes=0-', status: 206), [7, 8, 9, 10, 11, 12]);
+      await waitForMetadata(true);
+      await proxy.removeCommunity('https://a.example');
+      expect(await proxy.cacheSize(), 6);
+      await select('https://a.example');
+      expect(await proxy.cacheSize(), 0);
+    },
+  );
 
   test(
     'issued links bind the exact destination and expire on restart',

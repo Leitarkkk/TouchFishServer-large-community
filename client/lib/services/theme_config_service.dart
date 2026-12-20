@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/server_info.dart';
 import '../models/theme_config.dart';
+import 'community_service.dart';
 import '../utils/talker.dart';
 import 'api/tf_api_client.dart';
 
@@ -30,7 +32,7 @@ class ThemeConfigService extends ChangeNotifier {
 
   final TfThemeFetcher _fetcher;
   final TfPreferencesProvider _preferences;
-  final String _cacheKey;
+  String _cacheKey;
 
   TfThemeConfig _config = TfThemeConfig.builtIn;
   int _version = 0;
@@ -41,7 +43,18 @@ class ThemeConfigService extends ChangeNotifier {
 
   // 不做 HTTPS 探测：离线也要能在首帧前核对缓存归属。
   static String? _selectedServerKey(SharedPreferences prefs) {
-    final server = TfApiClient.selectedServer(prefs);
+    // The saved origin owns its own namespace after migration. Keep the old
+    // selection format for pre-migration caches, never for a different origin.
+    ServerInfo? server;
+    if (prefs.containsKey('communities_v1')) {
+      server = CommunityService.instance.active?.server;
+    } else {
+      final servers = prefs.getStringList('serversV2');
+      final index = prefs.getInt('selectedServerIndex') ?? 0;
+      if (servers != null && index >= 0 && index < servers.length) {
+        server = ServerInfo.fromJson(jsonDecode(servers[index]));
+      }
+    }
     if (server == null) return null;
     return jsonEncode([server.address, server.apiPort, server.useHttps]);
   }
@@ -55,9 +68,15 @@ class ThemeConfigService extends ChangeNotifier {
   bool get hasRemoteTheme => _version > 0;
 
   /// 启动时调用：从本地缓存恢复主题。任何损坏都静默回落内置主题。
-  Future<void> init() async {
+  Future<void> init({String? prefix}) async {
+    if (prefix != null) _cacheKey = '$prefix$defaultCacheKey';
+    final generation = ++_refreshGeneration;
+    _config = TfThemeConfig.builtIn;
+    _version = 0;
+    _etag = null;
     try {
       final prefs = await _preferences();
+      if (generation != _refreshGeneration) return;
       _serverKey = _selectedServerKey(prefs);
       final raw = prefs.getString(_cacheKey);
       if (raw != null && raw.isNotEmpty) {
@@ -159,8 +178,10 @@ class ThemeConfigService extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    final generation = _refreshGeneration;
     try {
       final prefs = await _preferences();
+      if (generation != _refreshGeneration) return;
       if (!hasRemoteTheme || _serverKey != _selectedServerKey(prefs)) return;
       await prefs.setString(
         _cacheKey,

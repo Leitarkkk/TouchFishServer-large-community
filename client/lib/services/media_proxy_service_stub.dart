@@ -7,6 +7,8 @@ class MediaProxyService {
 
   Future<String> resolveUrl(String remoteUrl) async => remoteUrl;
   Future<void> stop() async {}
+  Future<void> selectCommunity(String scope) async {}
+  Future<void> removeCommunity(String scope) async {}
   Future<void> clearCache() async {}
   Future<int> cacheSize() async => 0;
   void rebuildHttpClient() {}

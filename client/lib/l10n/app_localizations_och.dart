@@ -9,6 +9,39 @@ class AppLocalizationsOch extends AppLocalizations {
   AppLocalizationsOch([String locale = 'och']) : super(locale);
 
   @override
+  String get communityTitle => '社群';
+
+  @override
+  String get communityCode => '社群之碼';
+
+  @override
+  String get communityResolve => '查之';
+
+  @override
+  String get communityJoin => '入此社';
+
+  @override
+  String get communityReplace => '再核社群之變';
+
+  @override
+  String get communityChangeWarning => '其址或公鑰已改，宜別途核之。易之則舊會話、訊錄、草稿與快取皆除，須復登入。';
+
+  @override
+  String get communityReplaceAction => '易之而退';
+
+  @override
+  String get communityRemoveWarning => '惟除此社所存憑據、訊錄、草稿、公鑰及快取。';
+
+  @override
+  String get communityError => '社群未得存啟。請核其址及密存之所，復試。';
+
+  @override
+  String get communityResolveError => '查碼或驗署未果，請核其碼、網路與目錄之設。';
+
+  @override
+  String get communityLocked => '公鑰未得，請復試密存。';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -1248,7 +1281,7 @@ class AppLocalizationsOch extends AppLocalizations {
   String get serverUseHttps => 'HTTPS';
 
   @override
-  String get serverUseHttpsOn => '試以加密連接（若未成則退 HTTP）';
+  String get serverUseHttpsOn => '惟用 HTTPS';
 
   @override
   String get serverUseHttpsOff => '以明文連接';

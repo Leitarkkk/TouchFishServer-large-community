@@ -18,6 +18,7 @@ import '../services/ticket_inbox_service.dart';
 import '../services/snackbar_service.dart';
 import '../services/lock_service.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/server_selector.dart';
 import 'debug/debug_options_screen.dart';
 import 'storage_management_screen.dart';
 
@@ -183,6 +184,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 spacing: 4,
                 children: [
                   _buildProfileCard(context),
+                  const ServerSelector(),
                   const InboxSummaryCard(),
                   const AccountFriendsSection(),
                   _buildMenuItems(context),

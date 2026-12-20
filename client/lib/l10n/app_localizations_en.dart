@@ -9,6 +9,43 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get communityTitle => 'Communities';
+
+  @override
+  String get communityCode => 'Community code';
+
+  @override
+  String get communityResolve => 'Look up';
+
+  @override
+  String get communityJoin => 'Join community';
+
+  @override
+  String get communityReplace => 'Confirm identity change';
+
+  @override
+  String get communityChangeWarning =>
+      'The server address or key has changed. Verify both independently. Replacing it clears the previous session, local history, drafts and cache. You must sign in again.';
+
+  @override
+  String get communityReplaceAction => 'Replace and sign out';
+
+  @override
+  String get communityRemoveWarning =>
+      'This removes the saved login, local history, drafts, pins and cache for this community only.';
+
+  @override
+  String get communityError =>
+      'Could not save or open this community. Check its address and secure storage, then try again.';
+
+  @override
+  String get communityResolveError =>
+      'Code lookup or signature verification failed. Check the code, connection and directory settings.';
+
+  @override
+  String get communityLocked => 'Pin unavailable — retry secure storage';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -1318,8 +1355,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get serverUseHttps => 'HTTPS';
 
   @override
-  String get serverUseHttpsOn =>
-      'Try encrypted connection (falls back to HTTP)';
+  String get serverUseHttpsOn => 'Use HTTPS only';
 
   @override
   String get serverUseHttpsOff => 'Use unencrypted connection';
