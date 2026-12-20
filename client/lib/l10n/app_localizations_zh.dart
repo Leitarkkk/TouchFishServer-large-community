@@ -9,6 +9,40 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get communityTitle => '社区';
+
+  @override
+  String get communityCode => '社区码';
+
+  @override
+  String get communityResolve => '查询';
+
+  @override
+  String get communityJoin => '加入社区';
+
+  @override
+  String get communityReplace => '再次确认身份变更';
+
+  @override
+  String get communityChangeWarning =>
+      '服务器地址或公钥已变更。请通过其他渠道核验。替换后将清除原会话、本地消息、草稿和缓存，需要重新登录。';
+
+  @override
+  String get communityReplaceAction => '替换并退出';
+
+  @override
+  String get communityRemoveWarning => '只清除此社区的登录凭据、本地消息、草稿、密钥绑定与缓存。';
+
+  @override
+  String get communityError => '无法保存或打开此社区。请检查服务器地址和安全存储后重试。';
+
+  @override
+  String get communityResolveError => '社区码查询或签名验证失败，请检查社区码、网络与目录设置。';
+
+  @override
+  String get communityLocked => '密钥不可用，请重试安全存储';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -1252,7 +1286,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serverUseHttps => 'HTTPS';
 
   @override
-  String get serverUseHttpsOn => '尝试加密连接（失败时回退 HTTP）';
+  String get serverUseHttpsOn => '仅使用 HTTPS';
 
   @override
   String get serverUseHttpsOff => '使用非加密连接';

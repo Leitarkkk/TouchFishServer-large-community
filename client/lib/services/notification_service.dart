@@ -635,7 +635,9 @@ class NotificationService extends ChangeNotifier {
   }
 
   Future<void> _presentNotification(NotificationInfo notification) async {
-    var appNotification = AppNotification.fromNotificationInfo(notification);
+    var appNotification = AppNotificationService.instance.scope(
+      AppNotification.fromNotificationInfo(notification),
+    );
     final avatar = appNotification.avatarUrl;
     if (avatar != null && avatar.startsWith('/')) {
       try {

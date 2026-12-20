@@ -1,6 +1,5 @@
 package ci.us.ilovescratch.touchfish.astra.v3.touchfish_client
 
-import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,7 +15,7 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
 
-class TouchFishApiClient(private val context: Context) {
+class TouchFishApiClient(private val config: NativeNotificationConfig) {
     private val random = SecureRandom()
 
     fun sendMessage(recipient: String, content: String, clientMid: String): Boolean {
@@ -53,9 +52,9 @@ class TouchFishApiClient(private val context: Context) {
     }
 
     private fun secretPost(path: String, body: JSONObject): String? {
-        val config = NativeNotificationConfig.load(context) ?: return null
+        if (!config.isCurrent()) return null
         val publicKey = fetchPublicKey(config.baseUrl) ?: return null
-        body.put("uid", config.uid)
+        body.put("uid", config.scope.uid)
         body.put("password", config.password)
 
         val aesKey = ByteArray(32).also(random::nextBytes)
@@ -75,7 +74,12 @@ class TouchFishApiClient(private val context: Context) {
             connection.readTimeout = 15_000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
+            if (!config.isCurrent()) return null
+            connection.outputStream.use { output ->
+                // Connecting may have blocked across an account switch.
+                if (!config.isCurrent()) return null
+                output.write(requestBody.toByteArray(Charsets.UTF_8))
+            }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
             val encryptedResponse = connection.inputStream.bufferedReader().use { it.readText() }
             decryptResponse(encryptedResponse, aesKey)

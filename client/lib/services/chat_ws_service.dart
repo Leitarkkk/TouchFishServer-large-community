@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:pointycastle/export.dart' show RSAPublicKey;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../utils/talker.dart';
@@ -38,10 +39,39 @@ ChatWsPingAction decideChatWsPingAction({
   return ChatWsPingAction.reconnect;
 }
 
+/// Only captured after the foreground peer completed authentication. A parked
+/// connection never reads mutable foreground credentials or endpoint settings.
+class ChatWsSession {
+  final Uri uri;
+  final int uid;
+  final String? token;
+  final String? password;
+  final RSAPublicKey publicKey;
+  const ChatWsSession({
+    required this.uri,
+    required this.uid,
+    required this.publicKey,
+    this.token,
+    this.password,
+  });
+}
+
 class ChatWsService extends ChangeNotifier {
   static ChatWsService? _instance;
   static ChatWsService get instance => _instance ??= ChatWsService._();
-  ChatWsService._();
+  ChatWsService._() : _background = null;
+  ChatWsService.background(ChatWsSession session) : _background = session;
+  final ChatWsSession? _background;
+  ChatWsSession? _lastSession;
+  int? get _uid => _background?.uid ?? AuthState.instance.uid;
+
+  ChatWsSession? get authenticatedSession {
+    final session = _lastSession;
+    if (session == null || session.uid != _uid || _intentionalClose) {
+      return null;
+    }
+    return session;
+  }
 
   ChatWsState _state = ChatWsState.disconnected;
   ChatWsState get state => _state;
@@ -55,8 +85,7 @@ class ChatWsService extends ChangeNotifier {
   int get maxReconnectsPerMinute => _maxReconnectsPerMinute;
   int? _authenticatedUid;
   bool get isAuthenticated =>
-      _state == ChatWsState.authenticated &&
-      _authenticatedUid == AuthState.instance.uid;
+      _state == ChatWsState.authenticated && _authenticatedUid == _uid;
 
   WebSocketChannel? _channel;
   Uint8List? _sessionAesKey;
@@ -132,15 +161,18 @@ class ChatWsService extends ChangeNotifier {
 
   Future<bool> _connectUnchecked(int generation) async {
     if (generation != _connectionGeneration) return false;
-    final uid = AuthState.instance.uid;
-    final password = AuthState.instance.password;
-    final jwtMode = AuthState.instance.isJwtMode;
+    final uid = _uid;
+    final bg = _background;
+    final password = bg == null ? AuthState.instance.password : bg.password;
+    final jwtMode = bg == null
+        ? AuthState.instance.isJwtMode
+        : bg.token != null;
     if (uid == null) return false;
     if (!jwtMode && password == null) return false;
 
-    _ensureConnectivityWatch();
-    final hasNetwork = await _hasNetworkConnectivity();
-    if (generation != _connectionGeneration || uid != AuthState.instance.uid) {
+    if (bg == null) _ensureConnectivityWatch();
+    final hasNetwork = bg != null || await _hasNetworkConnectivity();
+    if (generation != _connectionGeneration || uid != _uid) {
       return false;
     }
     if (!hasNetwork) {
@@ -161,24 +193,28 @@ class ChatWsService extends ChangeNotifier {
     _setState(ChatWsState.connecting);
 
     try {
-      final host = await _resolveHost();
-      final tcpPort = await TfApiClient.instance.resolveTcpPort();
-      final tryWss = await TfApiClient.instance.shouldTryWss();
+      final candidates = bg == null
+          ? candidateWebSocketUris(
+              await _resolveHost(),
+              await TfApiClient.instance.resolveTcpPort(),
+              tryWss: await TfApiClient.instance.shouldTryWss(),
+            )
+          : [bg.uri];
       var reloginAttempted = false;
-      for (final uri in candidateWebSocketUris(host, tcpPort, tryWss: tryWss)) {
-        if (generation != _connectionGeneration ||
-            uid != AuthState.instance.uid) {
+      for (final uri in candidates) {
+        if (generation != _connectionGeneration || uid != _uid) {
           return false;
         }
         var result = await _connectToCandidate(uri, uid, password, generation);
         if (generation != _connectionGeneration) return false;
         if (result == _CandidateConnectionResult.authenticationFailed &&
+            bg == null &&
             AuthState.instance.isJwtMode &&
             !reloginAttempted) {
           reloginAttempted = true;
           if (await AuthState.instance.relogin(_lastAuthFailureCode) &&
               generation == _connectionGeneration &&
-              uid == AuthState.instance.uid) {
+              uid == _uid) {
             result = await _connectToCandidate(uri, uid, password, generation);
           }
         }
@@ -186,6 +222,8 @@ class ChatWsService extends ChangeNotifier {
           return true;
         }
         if (result == _CandidateConnectionResult.authenticationFailed) {
+          // Never rotate or re-login against another community.
+          if (bg != null) return false;
           break;
         }
       }
@@ -205,12 +243,13 @@ class ChatWsService extends ChangeNotifier {
     return false;
   }
 
-  static String _buildAuthLoginPayload(int uid, String? password) {
-    if (AuthState.instance.isJwtMode) {
-      return jsonEncode({
-        'type': 'AUTH.LOGIN',
-        'token': AuthState.instance.token,
-      });
+  static String _buildAuthLoginPayload(
+    int uid,
+    String? password,
+    String? token,
+  ) {
+    if (token != null) {
+      return jsonEncode({'type': 'AUTH.LOGIN', 'token': token});
     }
     return jsonEncode({'type': 'AUTH.LOGIN', 'uid': uid, 'password': password});
   }
@@ -261,6 +300,9 @@ class ChatWsService extends ChangeNotifier {
         },
         onDone: () {
           closed = true;
+          // Only an explicit AUTH.FAILED is a definitive rejection. A lost
+          // socket during login must retry the same captured session.
+          if (!completer.isCompleted) transportFailed = true;
           if (identical(_channel, channel)) _onDone();
         },
         cancelOnError: false,
@@ -268,8 +310,10 @@ class ChatWsService extends ChangeNotifier {
       _setState(ChatWsState.connected);
       if (!isCurrent()) return _CandidateConnectionResult.connectionFailed;
 
-      final pubKey = await TfApiClient.instance.getRsaPublicKey();
-      if (!isCurrent() || uid != AuthState.instance.uid) {
+      final pubKey =
+          _background?.publicKey ??
+          await TfApiClient.instance.getRsaPublicKey();
+      if (!isCurrent() || uid != _uid) {
         if (isCurrent()) _disconnectCleanup();
         return _CandidateConnectionResult.connectionFailed;
       }
@@ -286,7 +330,10 @@ class ChatWsService extends ChangeNotifier {
           'aes_key': base64.encode(encryptedAesKey),
         }),
       );
-      _sendEncrypted(_buildAuthLoginPayload(uid, password));
+      final token = _background == null
+          ? (AuthState.instance.isJwtMode ? AuthState.instance.token : null)
+          : _background.token;
+      _sendEncrypted(_buildAuthLoginPayload(uid, password, token));
 
       final success = await completer.future.timeout(
         const Duration(seconds: 10),
@@ -299,9 +346,7 @@ class ChatWsService extends ChangeNotifier {
       if (!isCurrent()) return _CandidateConnectionResult.connectionFailed;
       _authCompleter = null;
 
-      if (transportFailed ||
-          uid != AuthState.instance.uid ||
-          (success && closed)) {
+      if (transportFailed || uid != _uid || (success && closed)) {
         _disconnectCleanup();
         return _CandidateConnectionResult.connectionFailed;
       }
@@ -310,6 +355,15 @@ class ChatWsService extends ChangeNotifier {
         return _CandidateConnectionResult.authenticationFailed;
       }
 
+      if (_background == null) {
+        _lastSession = ChatWsSession(
+          uri: uri,
+          uid: uid,
+          publicKey: pubKey,
+          token: token,
+          password: token == null ? password : null,
+        );
+      }
       _authenticatedUid = uid;
       _setState(ChatWsState.authenticated);
       if (!isCurrent()) return _CandidateConnectionResult.connectionFailed;
@@ -430,8 +484,7 @@ class ChatWsService extends ChangeNotifier {
       return;
     }
 
-    if (_authenticatedUid == null ||
-        _authenticatedUid != AuthState.instance.uid) {
+    if (_authenticatedUid == null || _authenticatedUid != _uid) {
       talker.warning(
         'ChatWsService discarded packet from stale uid=$_authenticatedUid',
       );
@@ -637,12 +690,13 @@ class ChatWsService extends ChangeNotifier {
       return;
     }
 
-    final backoffMs =
-        (_baseReconnectDelay.inMilliseconds * (1 << (_reconnectCount - 1)))
-            .clamp(
-              _baseReconnectDelay.inMilliseconds,
-              _maxReconnectDelay.inMilliseconds,
-            );
+    final baseMs = _background == null
+        ? _baseReconnectDelay.inMilliseconds
+        : 3000;
+    final backoffMs = (baseMs * (1 << (_reconnectCount - 1))).clamp(
+      baseMs,
+      _maxReconnectDelay.inMilliseconds,
+    );
     final jitter = Random().nextInt(200) - 100;
     final delayMs = (backoffMs + jitter).clamp(
       100,
@@ -814,6 +868,7 @@ class ChatWsService extends ChangeNotifier {
 
   Future<void> disconnect() async {
     _intentionalClose = true;
+    _lastSession = null;
     _reconnectTimer?.cancel();
     _connectivitySubscription?.cancel();
     _connectivitySubscription = null;

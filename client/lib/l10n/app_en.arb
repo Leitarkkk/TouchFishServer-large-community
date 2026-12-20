@@ -1,5 +1,16 @@
 {
   "@@locale": "en",
+  "communityTitle": "Communities",
+  "communityCode": "Community code",
+  "communityResolve": "Look up",
+  "communityJoin": "Join community",
+  "communityReplace": "Confirm identity change",
+  "communityChangeWarning": "The server address or key has changed. Verify both independently. Replacing it clears the previous session, local history, drafts and cache. You must sign in again.",
+  "communityReplaceAction": "Replace and sign out",
+  "communityRemoveWarning": "This removes the saved login, local history, drafts, pins and cache for this community only.",
+  "communityError": "Could not save or open this community. Check its address and secure storage, then try again.",
+  "communityResolveError": "Code lookup or signature verification failed. Check the code, connection and directory settings.",
+  "communityLocked": "Pin unavailable — retry secure storage",
   "appName": "TouchFish",
   "@appName": {
     "description": "Application name"
@@ -468,7 +479,7 @@
   "serverErrorInvalidPort": "Port must be an integer between 0 and 65535",
   "serverErrorDuplicatePort": "Ports cannot be the same",
   "serverUseHttps": "HTTPS",
-  "serverUseHttpsOn": "Try encrypted connection (falls back to HTTP)",
+  "serverUseHttpsOn": "Use HTTPS only",
   "serverUseHttpsOff": "Use unencrypted connection",
   "serverSave": "Save",
   "serverTryWss": "WSS",

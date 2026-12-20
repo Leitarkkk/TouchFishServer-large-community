@@ -21,10 +21,10 @@ class FeatureFlags extends ChangeNotifier {
 
   FeatureFlags._();
 
-  static const String _prefsKey = 'cached_feature_flags';
+  static const cacheKey = 'cached_feature_flags';
+  String _prefsKey = cacheKey;
 
   TfFeatureFlags _flags = const TfFeatureFlags();
-  bool _initialized = false;
 
   TfFeatureFlags get flags => _flags;
 
@@ -39,34 +39,37 @@ class FeatureFlags extends ChangeNotifier {
   bool get presence => _flags.presence;
 
   /// 从 SharedPreferences 读取上次缓存（首次进入 app 时调用一次）。
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> init({String prefix = ''}) async {
+    final key = '$prefix$cacheKey';
+
+    _prefsKey = key;
+    _flags = const TfFeatureFlags();
+
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
+      if (_prefsKey != key) return;
+      final raw = prefs.getString(key);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
-          _flags = TfFeatureFlags.fromJson(
-            Map<String, dynamic>.from(decoded),
-          );
-          notifyListeners();
+          _flags = TfFeatureFlags.fromJson(Map<String, dynamic>.from(decoded));
         }
       }
     } catch (e) {
       talker.error('FeatureFlags: load cache failed', e);
     }
+    notifyListeners();
   }
 
   /// 用服务端下发的最新开关覆盖本地并持久化。值未变化时不通知。
   Future<void> apply(TfFeatureFlags next) async {
     if (_flagsEqual(next)) return;
+    final key = _prefsKey;
     _flags = next;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
+      await prefs.setString(key, jsonEncode(next.toJson()));
     } catch (e) {
       talker.error('FeatureFlags: persist failed', e);
     }
@@ -87,6 +90,6 @@ class FeatureFlags extends ChangeNotifier {
   @visibleForTesting
   void resetForTest() {
     _flags = const TfFeatureFlags();
-    _initialized = false;
+    _prefsKey = cacheKey;
   }
 }

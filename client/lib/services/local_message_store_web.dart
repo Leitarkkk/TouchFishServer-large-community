@@ -28,10 +28,25 @@ class LocalMessageStore {
     _scope = '$encoded/$uid';
     // 启动时检查历史遗留的超额缓存：升级前的版本可能已把 localStorage 塞满，
     // 不先瘦身的话后续其它 prefs 写入（会话列表/设置）会先抛配额错误。
-    unawaited(_enforceBudgetOnStartup());
+    unawaited(_enforceBudgetOnStartup(_scope!));
   }
 
   void clearScope() => _scope = null;
+
+  Future<void> removeCommunity(String server) async {
+    final encoded = base64Url.encode(utf8.encode(server));
+    await Future.wait([
+      for (final e in _roomWrites.entries)
+        if (e.key.startsWith('$_messagesPrefix$encoded/')) e.value,
+    ]);
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys()) {
+      if (const ['messages', 'sync_mid', 'sync_seq', 'sync_enabled'].any(
+          (kind) => key.startsWith('touchfish_$kind/$encoded/'))) {
+        await prefs.remove(key);
+      }
+    }
+  }
 
   String? get currentScope => _scope;
 
@@ -100,13 +115,14 @@ class LocalMessageStore {
   /// 按总字节预算淘汰最旧的房间缓存（按各房间最新消息时间排序）。
   Future<void> _evictOldest(
     SharedPreferences prefs, {
+    required String scope,
     required String keepKey,
     required int targetBytes,
   }) async {
     final rooms = <({String key, int bytes, int latest})>[];
     var total = 0;
     for (final key in prefs.getKeys()) {
-      if (!key.startsWith(_messagesPrefix)) continue;
+      if (!key.startsWith('$_messagesPrefix$scope/')) continue;
       final raw = prefs.getString(key) ?? '';
       final bytes = utf8.encode(raw).length;
       total += bytes;
@@ -134,7 +150,13 @@ class LocalMessageStore {
     } catch (e) {
       talker.warning('LocalMessageStore(web): 写入配额不足，清理最旧缓存后重试（$e）');
     }
-    await _evictOldest(prefs, keepKey: key, targetBytes: _maxTotalBytes ~/ 2);
+    final scope = key.split('/').skip(1).take(2).join('/');
+    await _evictOldest(
+      prefs,
+      scope: scope,
+      keepKey: key,
+      targetBytes: _maxTotalBytes ~/ 2,
+    );
     try {
       await prefs.setString(key, value);
     } catch (e) {
@@ -142,38 +164,45 @@ class LocalMessageStore {
     }
   }
 
-  /// 配额紧急清理：删除所有作用域下的本地消息缓存。
+  /// 配额紧急清理：删除当前作用域下的本地消息缓存。
   ///
   /// 供 token 等关键数据写入失败时兜底调用（这些数据必须能落盘）。
   Future<void> emergencyTrimForQuota() async {
+    final scope = _scope;
+    if (scope == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final key in prefs
           .getKeys()
-          .where((key) => key.startsWith(_messagesPrefix))
+          .where((key) => key.startsWith('$_messagesPrefix$scope/'))
           .toList()) {
         await prefs.remove(key);
       }
-      talker.warning('LocalMessageStore(web): 已执行配额紧急清理（删除全部本地消息缓存）');
+      talker.warning('LocalMessageStore(web): 已执行配额紧急清理（删除当前作用域本地消息缓存）');
     } catch (e) {
       talker.error('LocalMessageStore(web): 配额紧急清理失败 $e');
     }
   }
 
   /// 启动自检：消息缓存总量超预算时提前淘汰，避免下次写入才爆配额。
-  Future<void> _enforceBudgetOnStartup() async {
+  Future<void> _enforceBudgetOnStartup(String scope) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       var total = 0;
       for (final key in prefs.getKeys()) {
-        if (!key.startsWith(_messagesPrefix)) continue;
+        if (!key.startsWith('$_messagesPrefix$scope/')) continue;
         total += utf8.encode(prefs.getString(key) ?? '').length;
       }
       if (total <= _maxTotalBytes) return;
       talker.warning(
         'LocalMessageStore(web): 启动自检发现消息缓存超额（$total 字节），开始清理',
       );
-      await _evictOldest(prefs, keepKey: '', targetBytes: _maxTotalBytes ~/ 2);
+      await _evictOldest(
+        prefs,
+        scope: scope,
+        keepKey: '',
+        targetBytes: _maxTotalBytes ~/ 2,
+      );
     } catch (e) {
       talker.warning('LocalMessageStore(web): 启动自检失败 $e');
     }

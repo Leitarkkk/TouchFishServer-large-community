@@ -11,6 +11,7 @@ import '../models/external_auth_config.dart';
 import '../routes/app_routes.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
+import '../services/community_service.dart';
 import '../services/external_auth_loopback.dart';
 import '../services/external_auth_service.dart';
 import '../services/rsa_key_trust_service.dart';
@@ -29,14 +30,35 @@ import 'register_step3_screen.dart';
 /// 外部登录的三条通道
 enum _ExternalAuthChannel { inApp, systemBrowser, manual }
 
-class LoginScreen extends StatefulWidget {
+class LoginScreen extends StatelessWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  Widget build(BuildContext context) {
+    final communities = CommunityService.instance;
+    return ListenableBuilder(
+      listenable: communities,
+      builder: (context, _) {
+        final active = communities.active;
+        if (active == null || active.locked || communities.switching) {
+          return const Scaffold(body: Center(child: ServerSelector()));
+        }
+        // Dispose controllers, pending external-login callbacks and registration
+        // flags, including a replacement that keeps the same URL.
+        return _LoginForm(key: ObjectKey(active));
+      },
+    );
+  }
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginForm extends StatefulWidget {
+  const _LoginForm({super.key});
+  @override
+  State<_LoginForm> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<_LoginForm> {
+  late final Community? _community;
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
@@ -60,6 +82,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _community = CommunityService.instance.active;
     _usernameController.text =
         AuthState.instance.rememberedUsername ??
         AuthState.instance.currentUser?.username ??
@@ -75,18 +98,6 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _allowRegister = config.allowRegister);
       }).catchError((_) {}),
     );
-  }
-
-  /// 切服务器后重拉与新服务器相关的可见性数据
-  void _onServerChanged() {
-    unawaited(_refreshServerDependent());
-  }
-
-  Future<void> _refreshServerDependent() async {
-    await ExternalAuthService.instance.load(force: true);
-    final config = await TfApiClient.instance.fetchServerInfo();
-    if (!mounted) return;
-    setState(() => _allowRegister = config?.allowRegister ?? _allowRegister);
   }
 
   Future<void> _initConnectivity() async {
@@ -144,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final keyOk = await _verifyRsaKeyBeforeLogin();
     if (!mounted) return;
-    if (!keyOk) {
+    if (!keyOk || _community != CommunityService.instance.active) {
       setState(() => _isLoading = false);
       return;
     }
@@ -213,7 +224,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final keyOk = await _verifyRsaKeyBeforeLogin();
     if (!mounted) return;
-    if (!keyOk) return;
+    if (!keyOk || _community != CommunityService.instance.active) return;
 
     if (channel == _ExternalAuthChannel.systemBrowser) {
       await _loginWithExternalBrowser(providerId: providerId);
@@ -507,6 +518,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _finishExternalLogin(String externalToken) async {
     final l10n = AppLocalizations.of(context)!;
+    if (_community != CommunityService.instance.active) return;
     final error = await AuthState.instance.loginWithExternalSession(
       externalToken,
     );
@@ -601,9 +613,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   /// 登录前校验 RSA 密钥
   Future<bool> _verifyRsaKeyBeforeLogin() async {
+    if (_community?.publicKey != null) return true;
     try {
       final livePem = await TfApiClient.instance.fetchRsaPublicKeyPem();
+      if (!mounted || _community != CommunityService.instance.active) return false;
       final result = await RsaKeyTrustService.instance.checkKey(livePem);
+      if (!mounted || _community != CommunityService.instance.active) return false;
       result.log();
       if (result.kind == RsaKeyCheckKind.changed) {
         return _promptKeyChanged(result);
@@ -632,7 +647,7 @@ class _LoginScreenState extends State<LoginScreen> {
       context,
       sha: result.liveFingerprint!,
     );
-    if (!mounted) return false;
+    if (!mounted || _community != CommunityService.instance.active) return false;
 
     switch (choice) {
       case RsaFirstConnectChoice.save:
@@ -654,10 +669,13 @@ class _LoginScreenState extends State<LoginScreen> {
       newSha: result.liveFingerprint!,
       oldSha: result.savedFingerprint ?? '',
     );
-    if (!mounted) return false;
+    if (!mounted || _community != CommunityService.instance.active) return false;
     if (replaced) {
+      _passwordController.clear();
+      await AuthState.instance.logout(revoke: false);
+      if (!mounted || _community != CommunityService.instance.active) return false;
       await RsaKeyTrustService.instance.saveKey(result.livePem!);
-      return true;
+      return false;
     }
     return false;
   }
@@ -849,7 +867,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 24),
 
                       // Server selector
-                      ServerSelector(onServerChanged: _onServerChanged),
+                      const ServerSelector(),
                       const SizedBox(height: 24),
 
                       // 自动填充：系统密码管理器

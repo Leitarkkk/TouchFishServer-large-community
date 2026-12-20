@@ -24,6 +24,8 @@ import 'theme/seed_paper.dart';
 import 'theme/theme_mapper.dart';
 import 'services/theme_config_service.dart';
 import 'services/auth_state.dart';
+import 'services/community_inbox.dart';
+import 'services/community_service.dart';
 import 'services/font_loader_service.dart';
 import 'services/api/tf_api_client.dart';
 import 'services/rsa_key_trust_service.dart';
@@ -42,7 +44,6 @@ import 'services/desktop_app_lifecycle_service.dart';
 import 'services/forum_pending_service.dart';
 import 'services/ticket_inbox_service.dart';
 import 'services/single_instance_service.dart';
-import 'services/feature_flags.dart';
 import 'services/notification_service.dart';
 import 'services/presence_service.dart';
 import 'services/battery_prompt_flow.dart';
@@ -141,7 +142,7 @@ Future<void> main() async {
 
     final startupRecovery = await _performStartupRecovery(isDesktop: isDesktop);
     await SettingsService.instance.init();
-    await ThemeConfigService.instance.init();
+    await CommunityService.instance.init();
     await SecurityNoticeService.instance.init();
     // 重新加载已配置的字体，避免重启后回退到系统默认字体。
     final configuredFont = AppState.instance.fontFamily;
@@ -155,7 +156,7 @@ Future<void> main() async {
       AppForegroundService.instance.initialize(),
     ]);
     await IpOverrideService.instance.refreshGlobal();
-    await FeatureFlags.instance.init();
+
     // 文件缓存
     unawaited(FileCacheService.instance.warmup());
 
@@ -527,7 +528,7 @@ class _TouchFishAppState extends State<TouchFishApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_openPendingNotificationRoute());
-      _startSavedSessionRestoreIfNeeded();
+      unawaited(_restoreBeforeNotificationTaps());
       _startNotificationPollingIfLoggedIn();
       unawaited(_runStartupChecks());
       if (!kIsWeb && Platform.isAndroid) {
@@ -688,6 +689,7 @@ class _TouchFishAppState extends State<TouchFishApp>
 
     if (isLoggedIn) {
       _sessionEndDialogScheduled = false;
+      if (CommunityService.instance.switching) _router.go(AppRoutes.main);
       _startNotificationPollingIfLoggedIn();
     } else {
       NotificationService.instance.stopPolling();
@@ -696,7 +698,9 @@ class _TouchFishAppState extends State<TouchFishApp>
       PresenceService.instance.clear();
       unawaited(ChatWsService.instance.disconnect());
       unawaited(ChatDataService.instance.reset());
-      unawaited(_stopAndroidBackgroundService());
+      // The native clear operation also stops polling. Do not clear a new
+      // community after an older stop request completes.
+      unawaited(BackgroundPermissionService.instance.clearBackgroundServiceConfig());
     }
   }
 
@@ -727,9 +731,14 @@ class _TouchFishAppState extends State<TouchFishApp>
     );
   }
 
-  Future<void> _stopAndroidBackgroundService() async {
-    await BackgroundPermissionService.instance.stopBackgroundService();
-    await BackgroundPermissionService.instance.clearBackgroundServiceConfig();
+  Future<void> _restoreBeforeNotificationTaps() async {
+    try {
+      await _startSavedSessionRestoreIfNeeded();
+    } finally {
+      if (mounted) {
+        CommunityInbox.instance.bind(CommunityService.instance.openRecipient);
+      }
+    }
   }
 
   Future<void> _startSavedSessionRestoreIfNeeded() async {
@@ -741,28 +750,40 @@ class _TouchFishAppState extends State<TouchFishApp>
 
     final navigatorContext = _router.routerDelegate.navigatorKey.currentContext;
     if (navigatorContext == null || !navigatorContext.mounted) {
-      unawaited(AuthState.instance.restoreSavedSession());
+      await AuthState.instance.restoreSavedSession();
       return;
     }
 
     // RSA 密钥变更时先让用户决策，避免用旧密钥登录失败后无法提示。
+    final community = CommunityService.instance.active;
     final canRestore = await _verifyRsaKeyForSessionRestore(navigatorContext);
+    if (community != CommunityService.instance.active) return;
     if (!canRestore) {
       AuthState.instance.markSavedSessionRestoreSkipped();
       return;
     }
 
     final restored = await AuthState.instance.restoreSavedSession();
-    if (!restored || !mounted || !navigatorContext.mounted) return;
+    if (!restored || !mounted || !navigatorContext.mounted ||
+        community != CommunityService.instance.active) {
+      return;
+    }
 
     _maybePromptFirstConnectAfterRestore(navigatorContext);
   }
 
   /// 已保存会话恢复前的 RSA 密钥校验；返回 false 表示用户选择断开。
   Future<bool> _verifyRsaKeyForSessionRestore(BuildContext context) async {
+    // Directory/manual pins are mandatory in TfApiClient. Never offer a
+    // one-click override from a different live /get_rsa_pub response.
+    final community = CommunityService.instance.active;
+    if (community == null || community.locked) return false;
+    if (community.publicKey != null) return true;
     try {
       final livePem = await TfApiClient.instance.fetchRsaPublicKeyPem();
+      if (community != CommunityService.instance.active) return false;
       final result = await RsaKeyTrustService.instance.checkKey(livePem);
+      if (community != CommunityService.instance.active) return false;
       result.log();
       if (result.kind == RsaKeyCheckKind.changed) {
         if (!context.mounted) return false;
@@ -771,9 +792,12 @@ class _TouchFishAppState extends State<TouchFishApp>
           newSha: result.liveFingerprint!,
           oldSha: result.savedFingerprint ?? '',
         );
-        if (replaced) {
+        if (replaced && community == CommunityService.instance.active) {
+          await AuthState.instance.logout(revoke: false);
+          if (community != CommunityService.instance.active) return false;
           await RsaKeyTrustService.instance.saveKey(result.livePem!);
-          return true;
+          _router.go(AppRoutes.login);
+          return false;
         }
         return false;
       }
@@ -793,6 +817,7 @@ class _TouchFishAppState extends State<TouchFishApp>
 
   /// 恢复成功后若为首次连接，提示保存 RSA
   void _maybePromptFirstConnectAfterRestore(BuildContext context) {
+    final community = CommunityService.instance.active;
     final result = _pendingRestoreKeyCheck;
     _pendingRestoreKeyCheck = null;
     if (result == null ||
@@ -803,11 +828,12 @@ class _TouchFishAppState extends State<TouchFishApp>
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
+      if (!mounted || community != CommunityService.instance.active) return;
       final choice = await promptRsaFirstConnect(
         context,
         sha: result.liveFingerprint!,
       );
+      if (!mounted || community != CommunityService.instance.active) return;
       switch (choice) {
         case RsaFirstConnectChoice.save:
           await RsaKeyTrustService.instance.saveKey(result.livePem!);

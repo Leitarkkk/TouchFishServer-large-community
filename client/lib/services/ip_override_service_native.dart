@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/settings_service.dart';
-import '../widgets/server_selector.dart';
+import 'community_service.dart';
 import 'api/tf_api_client.dart';
 import 'media_proxy_service.dart';
 
@@ -116,15 +114,8 @@ class IpOverrideService extends ChangeNotifier {
 
   Future<void> ensureDefaultDomain() async {
     if (domains.isNotEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getStringList('serversV2');
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final selected = (prefs.getInt('selectedServerIndex') ?? 0).clamp(0, raw.length - 1);
-      final server = ServerInfo.fromJson(jsonDecode(raw[selected]) as Map<String, dynamic>);
-      final host = Uri.tryParse('${server.useHttps ? 'https' : 'http'}://${server.address}')?.host;
-      if (host != null && host.isNotEmpty) await setDomains([host]);
-    } catch (_) {}
+    final key = CommunityService.instance.activeKey;
+    if (key != null) await setDomains([Uri.parse(key).host]);
   }
 }
 

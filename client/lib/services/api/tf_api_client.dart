@@ -7,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pointycastle/export.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'tf_crypto.dart';
 import 'tf_payload_crypto.dart' as payload_crypto;
 import '../../models/message_model.dart';
@@ -29,7 +28,8 @@ import '../feature_flags.dart';
 import '../rsa_key_trust_service.dart';
 import '../security_notice_service.dart';
 import '../device_identity_service.dart';
-import '../../widgets/server_selector.dart';
+import '../../models/server_info.dart';
+import '../community_service.dart';
 import '../../utils/talker.dart';
 
 class EssenceResult {
@@ -1174,7 +1174,6 @@ class TfApiClient {
 
   RSAPublicKey? _cachedPubKey;
   String? _cachedBaseUrl;
-  int _serverGeneration = 0;
   String? _cachedPem;
   TfServerConfig? _cachedServerConfig;
   String? _cachedAppVersion;
@@ -1333,7 +1332,7 @@ class TfApiClient {
   /// probe！
   Future<bool> probeServer(ServerInfo? server) async {
     try {
-      final baseUrl = await _resolveBaseUrlFor(server);
+      final baseUrl = server == null ? await getBaseUrl() : Community.fromServer(server).key;
       return await _canReachUrl('$baseUrl/info');
     } catch (_) {
       return false;
@@ -1349,83 +1348,33 @@ class TfApiClient {
     }
   }
 
-  Future<ServerInfo?> _loadSelectedServer() async =>
-      selectedServer(await SharedPreferences.getInstance());
-
-  static ServerInfo? selectedServer(SharedPreferences prefs) {
-    final serversJson = prefs.getStringList('serversV2');
-    final selectedIndex = prefs.getInt('selectedServerIndex') ?? 0;
-    if (serversJson != null && serversJson.isNotEmpty) {
-      final idx = selectedIndex.clamp(0, serversJson.length - 1);
-      return ServerInfo.fromJson(jsonDecode(serversJson[idx]));
-    }
-    return null;
+  Future<Community> _selectedCommunity() async {
+    final service = CommunityService.instance;
+    if (!service.initialized) await service.init();
+    final active = service.active;
+    if (active == null || active.locked) throw StateError('No trusted community');
+    return active;
   }
 
-  Future<String> _resolveBaseUrlFor(ServerInfo? server) async {
-    final address = (server != null && server.address.isNotEmpty)
-        ? server.address
-        : AppConstants.defaultServerAddress;
-    final port = (server != null && server.apiPort.isNotEmpty)
-        ? server.apiPort
-        : AppConstants.defaultApiPort.toString();
-    final useHttps = server?.useHttps ?? AppConstants.defaultUseHttps;
-
-    if (useHttps) {
-      final httpsUrl = 'https://$address:$port';
-      if (await _canReachUrl('$httpsUrl/info')) {
-        return httpsUrl;
-      }
-      return 'http://$address:$port';
-    }
-
-    return 'http://$address:$port';
-  }
-
-  Future<String> getBaseUrl() async {
-    if (_cachedBaseUrl != null) return _cachedBaseUrl!;
-    final generation = _serverGeneration;
-    final serverInfo = await _loadSelectedServer();
-    final baseUrl = await _resolveBaseUrlFor(serverInfo);
-    // 旧服务器的 HTTPS 探测可能晚于新服务器的主题请求完成。
-    if (generation != _serverGeneration) return baseUrl;
-    _cachedBaseUrl = baseUrl;
-    _reportTransportSecurity(serverInfo, baseUrl);
-    return baseUrl;
-  }
-
-  void _reportTransportSecurity(ServerInfo? server, String baseUrl) {
-    final useHttps = server?.useHttps ?? AppConstants.defaultUseHttps;
-    if (!useHttps || baseUrl.startsWith('https://')) {
-      SecurityNoticeService.instance.clearHttpsFallback();
-      return;
-    }
-    SecurityNoticeService.instance.reportHttpsFallback();
-  }
+  Future<String> getBaseUrl() async => (await _selectedCommunity()).key;
 
   Future<int> resolveTcpPort() async {
-    final serverInfo = await _loadSelectedServer();
-    final autoDetect =
-        serverInfo?.autoDetectTcpPort ?? AppConstants.defaultAutoDetectTcpPort;
-    if (autoDetect) {
+    final server = (await _selectedCommunity()).server;
+    if (server.autoDetectTcpPort) {
       final config = await fetchServerInfo();
       if (config != null) return config.portTcp;
     }
-    final raw = serverInfo?.tcpPort ?? '';
-    return int.tryParse(raw) ?? AppConstants.defaultTcpPort;
+    return int.tryParse(server.tcpPort) ?? AppConstants.defaultTcpPort;
   }
 
-  Future<String> resolveServerHost() async {
-    final serverInfo = await _loadSelectedServer();
-    if (serverInfo != null && serverInfo.address.isNotEmpty) {
-      return serverInfo.address;
-    }
-    return AppConstants.defaultServerAddress;
-  }
+  Future<String> resolveServerHost() async => Uri.parse(await getBaseUrl()).host;
 
-  Future<bool> shouldTryWss() async {
-    final serverInfo = await _loadSelectedServer();
-    return serverInfo?.tryWss ?? AppConstants.defaultTryWss;
+  Future<bool> shouldTryWss() async => (await _selectedCommunity()).server.tryWss;
+
+  int _serverGeneration = 0;
+
+  void _checkServer(int generation) {
+    if (generation != _serverGeneration) throw StateError('Community changed');
   }
 
   void invalidateCache() {
@@ -1440,7 +1389,7 @@ class TfApiClient {
   }
 
   Future<int?> getMaxFileSize() async {
-    _cachedServerConfig ??= await fetchServerInfo();
+    if (_cachedServerConfig == null) await fetchServerInfo();
     final limit = _cachedServerConfig?.maxFileSize;
     if (limit == null || limit == -1) return null;
     return limit;
@@ -1452,10 +1401,18 @@ class TfApiClient {
   }
 
   Future<RSAPublicKey> _getRsaPublicKey(String baseUrl) async {
+    final generation = _serverGeneration;
+    final community = CommunityService.instance.active;
+    if (community != null) {
+      if (community.locked || community.key != baseUrl) throw StateError('Untrusted community');
+      final pin = community.publicKey;
+      if (pin != null) return TfCrypto.parseRsaPublicKey(pin);
+    }
     // 已保存/手动绑定的密钥优先
     final savedPem = await RsaKeyTrustService.instance.savedKeyFor(
       RsaKeyTrustService.authorityOfBaseUrl(baseUrl),
     );
+    _checkServer(generation);
     if (savedPem != null && savedPem.trim().isNotEmpty) {
       if (_cachedPubKey != null && _cachedPem == savedPem) {
         return _cachedPubKey!;
@@ -1474,6 +1431,8 @@ class TfApiClient {
       return _cachedPubKey!;
     }
     final response = await _getRequest('$baseUrl/get_rsa_pub');
+    _checkServer(generation);
+    if (response.statusCode != 200) throw StateError('Public key unavailable');
     final pem = response.body;
     final pubKey = TfCrypto.parseRsaPublicKey(pem);
     _cachedPubKey = pubKey;
@@ -1558,10 +1517,13 @@ class TfApiClient {
     bool skipToken = false,
     String? tokenOverride,
   }) async {
+    final generation = _serverGeneration;
     final baseUrl = await getBaseUrl();
     final requestUrl = _buildRequestUri(baseUrl, path).toString();
+    _checkServer(generation);
     final pubKey = await _getRsaPublicKey(baseUrl);
 
+    _checkServer(generation);
     final fullBody = _buildRequestBody(
       body,
       uid: uid,
@@ -1609,6 +1571,7 @@ class TfApiClient {
   }) async {
     try {
       // 记录本次请求使用的 token
+      final generation = _serverGeneration;
       final tokenAtRequest = _authToken;
       var expired = false;
       String? endedCode;
@@ -1626,8 +1589,10 @@ class TfApiClient {
           endedCode = error.code;
         },
       );
+      if (generation != _serverGeneration) return null;
       if (expired) {
         if (await _retryExpiredToken(tokenAtRequest, endedCode)) {
+          if (generation != _serverGeneration) return null;
           result = await _secretPostInternal(
             path,
             body,
@@ -1665,6 +1630,7 @@ class TfApiClient {
     void Function(int statusCode)? onStatus,
     void Function(Map<String, dynamic>?)? onDecoded,
   }) async {
+    final generation = _serverGeneration;
     final preparedRequest = await _prepareSecretPostRequest(
       path,
       body,
@@ -1674,6 +1640,7 @@ class TfApiClient {
       tokenOverride: tokenOverride,
     );
 
+    _checkServer(generation);
     final response = await _postRequest(
       preparedRequest.requestUrl,
       headers: {'Content-Type': 'application/json'},
@@ -1683,6 +1650,7 @@ class TfApiClient {
 
     onStatus?.call(response.statusCode);
     final plain = await _decryptSecretResponse(response.body, preparedRequest.aesKey);
+    if (generation != _serverGeneration) return null;
     final responseData = _parseJsonMap(plain);
     _captureAuthNote(responseData);
     onDecoded?.call(responseData);
@@ -1707,7 +1675,9 @@ class TfApiClient {
     bool useAuthToken = true,
   }) async {
     try {
+      final generation = _serverGeneration;
       final baseUrl = await getBaseUrl();
+      _checkServer(generation);
       final skipToken = !useAuthToken;
       final fullBody = _buildRequestBody(
         body,
@@ -1832,9 +1802,10 @@ class TfApiClient {
 
   Future<TfServerConfig?> fetchServerInfo() async {
     try {
+      final generation = _serverGeneration;
       final baseUrl = await getBaseUrl();
       final response = await _getRequest('$baseUrl/info');
-      if (response.statusCode != 200) return null;
+      if (generation != _serverGeneration || response.statusCode != 200) return null;
       final config = TfServerConfig.fromJson(
         jsonDecode(response.body) as Map<String, dynamic>,
       );
@@ -2250,7 +2221,9 @@ class TfApiClient {
       if (!legacyMode) {
         body['jwt'] = true;
         // 仅供新服务器识别设备
+        final generation = _serverGeneration;
         final device = await DeviceIdentityService.instance.get();
+        _checkServer(generation);
         body['device_id'] = device.deviceId;
         body['device_name'] = device.deviceName;
         body['platform'] = device.platform;
@@ -2308,7 +2281,9 @@ class TfApiClient {
 
   Future<TfLoginResult> loginWithExternalToken(String externalToken) async {
     try {
+      final generation = _serverGeneration;
       final device = await DeviceIdentityService.instance.get();
+      _checkServer(generation);
       final result = await _secretPostInternal(
         '/auth/external/login',
         {
@@ -5505,13 +5480,16 @@ class TfApiClient {
       if (expectedHash != null) 'expected_hash': expectedHash,
     };
 
+    final generation = _serverGeneration;
     Future<Map<String, dynamic>?> sendChunk() async {
+      if (generation != _serverGeneration) return null;
       final preparedRequest = await _prepareSecretPostRequest(
         '/file/chunked_upload',
         body,
         uid: uid,
         password: password,
       );
+      if (generation != _serverGeneration) return null;
       final response = await _dioClient().post<String>(
         preparedRequest.requestUrl,
         data: preparedRequest.requestBody,
@@ -5525,6 +5503,7 @@ class TfApiClient {
       ServerConnectionStatusService.instance.reportReachable();
       if (response.data == null) return null;
       final plain = await _decryptSecretResponse(response.data!, preparedRequest.aesKey);
+      if (generation != _serverGeneration) return null;
       final data = _parseJsonMap(plain);
       _captureAuthNote(data);
       return data;
@@ -5533,6 +5512,7 @@ class TfApiClient {
     try {
       final tokenAtRequest = _authToken;
       final data = await sendChunk();
+      if (generation != _serverGeneration) return null;
       if (data != null) {
         final error = ApiError.fromResponse(data);
         if (error.isSessionEnded &&

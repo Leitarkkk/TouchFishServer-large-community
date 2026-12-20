@@ -7,7 +7,7 @@ import '../utils/talker.dart';
 import 'api/tf_api_client.dart';
 import 'auth_state.dart';
 import 'app_notification_service.dart';
-
+import 'community_inbox.dart';
 
 /// 电池优化豁免不在这里申请
 class BackgroundPermissionService {
@@ -22,6 +22,7 @@ class BackgroundPermissionService {
   static bool _routeHandlerInstalled = false;
 
   bool _serviceStarted = false;
+  int _configRevision = 0;
 
   void installNotificationRouteHandler() {
     if (_routeHandlerInstalled) return;
@@ -37,14 +38,18 @@ class BackgroundPermissionService {
   Future<String?> takePendingNotificationRoute() async {
     if (kIsWeb || !Platform.isAndroid) return null;
     try {
-      return await _channel.invokeMethod<String>('takePendingNotificationRoute');
+      return await _channel.invokeMethod<String>(
+        'takePendingNotificationRoute',
+      );
     } catch (error, stackTrace) {
-      talker.error('Failed to read pending notification route', error, stackTrace);
+      talker.error(
+        'Failed to read pending notification route',
+        error,
+        stackTrace,
+      );
       return null;
     }
   }
-
-
 
   Future<void> startBackgroundService() async {
     if (kIsWeb || !Platform.isAndroid || _serviceStarted) return;
@@ -64,16 +69,39 @@ class BackgroundPermissionService {
 
   Future<bool> syncBackgroundServiceConfig() async {
     if (kIsWeb || !Platform.isAndroid) return false;
+    final revision = ++_configRevision;
+    final communityId = CommunityInbox.instance.activeId;
     final uid = AuthState.instance.uid;
-    final password = AuthState.instance.password;
-    if (uid == null || password == null) return false;
+    final currentPassword = AuthState.instance.password;
+    Future<bool> discard() async {
+      if (revision == _configRevision) await clearBackgroundServiceConfig();
+      return false;
+    }
+
+    if (communityId == null ||
+        communityId.trim().isEmpty ||
+        uid == null ||
+        uid < 0 ||
+        currentPassword == null ||
+        currentPassword.isEmpty) {
+      return discard();
+    }
+
+    bool isCurrent() =>
+        revision == _configRevision &&
+        communityId == CommunityInbox.instance.activeId &&
+        uid == AuthState.instance.uid &&
+        currentPassword == AuthState.instance.password;
     try {
       final baseUrl = await TfApiClient.instance.getBaseUrl();
+      if (!isCurrent()) return discard();
       await _channel.invokeMethod('configureBackgroundService', {
+        'communityId': communityId,
         'uid': uid,
-        'password': password,
+        'password': currentPassword,
         'baseUrl': baseUrl,
       });
+      if (!isCurrent()) return discard();
       return true;
     } catch (error, stackTrace) {
       talker.error(
@@ -81,13 +109,14 @@ class BackgroundPermissionService {
         error,
         stackTrace,
       );
-      return false;
+      return discard();
     }
   }
 
   /// Stops the Android background notification service.
   Future<void> stopBackgroundService() async {
     if (kIsWeb || !Platform.isAndroid) return;
+    _configRevision++;
     _serviceStarted = false;
     try {
       await _channel.invokeMethod('stopBackgroundService');
@@ -103,6 +132,8 @@ class BackgroundPermissionService {
 
   Future<void> clearBackgroundServiceConfig() async {
     if (kIsWeb || !Platform.isAndroid) return;
+    _configRevision++;
+    _serviceStarted = false;
     try {
       await _channel.invokeMethod('clearBackgroundServiceConfig');
     } catch (error, stackTrace) {

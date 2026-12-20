@@ -80,6 +80,13 @@ class CacheService {
         if (entity is File) {
           await entity.delete();
         } else if (entity is Directory) {
+          // Per-community managers clear their own files. The mobile temporary
+          // directory is shared by every membership.
+          final name = p.basename(entity.path);
+          if (name.startsWith('touchfish_file_cache_') ||
+              name.startsWith('touchfish_media_proxy_')) {
+            continue;
+          }
           await entity.delete(recursive: true);
         }
       } catch (_) {}

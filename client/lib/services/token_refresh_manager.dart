@@ -129,6 +129,7 @@ class TokenRefreshManager {
 
       talker.info('TokenRefreshManager: refreshing token (attempt ${_consecutiveFailures + 1})');
       final refreshed = await authState.refreshAccessToken();
+      if (!identical(_refreshInProgress, completer)) return false;
 
       if (!refreshed) {
         if (authState.sessionEndedByServer) {
@@ -190,7 +191,7 @@ class TokenRefreshManager {
       _completeSafely(completer, false);
       return false;
     } finally {
-      _refreshInProgress = null;
+      if (identical(_refreshInProgress, completer)) _refreshInProgress = null;
     }
   }
 

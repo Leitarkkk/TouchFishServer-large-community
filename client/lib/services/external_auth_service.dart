@@ -48,6 +48,7 @@ class ExternalAuthService extends ChangeNotifier {
   String? _baseUrl;
 
 
+  int _generation = 0;
   String? _authUrl;
   Future<ExternalAuthConfig?>? _inflight;
   List<TfExternalAuthProvider> _providers = const [];
@@ -74,12 +75,14 @@ class ExternalAuthService extends ChangeNotifier {
     try {
       return await future;
     } finally {
-      _inflight = null;
+      if (identical(_inflight, future)) _inflight = null;
     }
   }
 
   Future<ExternalAuthConfig?> _load({required bool force}) async {
+    final generation = _generation;
     final serverInfo = await TfApiClient.instance.fetchServerInfo();
+    if (generation != _generation) return null;
     if (serverInfo == null) {
       notifyListeners();
       return _config;
@@ -102,6 +105,7 @@ class ExternalAuthService extends ChangeNotifier {
       final response = await http
           .get(Uri.parse('${url.replaceAll(RegExp(r"/+$"), "")}/.well-known/auth-config'))
           .timeout(_timeout);
+      if (generation != _generation) return null;
       if (response.statusCode != 200) {
         _config = null;
         _baseUrl = null;
@@ -116,6 +120,7 @@ class ExternalAuthService extends ChangeNotifier {
       _baseUrl = url;
       return _config;
     } catch (_) {
+      if (generation != _generation) return null;
       _config = null;
       _baseUrl = null;
       return null;
@@ -223,6 +228,8 @@ class ExternalAuthService extends ChangeNotifier {
   }
 
   void clear() {
+    _generation++;
+    _inflight = null;
     _config = null;
     _baseUrl = null;
     _authUrl = null;

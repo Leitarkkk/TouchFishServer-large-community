@@ -100,6 +100,72 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @communityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Communities'**
+  String get communityTitle;
+
+  /// No description provided for @communityCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Community code'**
+  String get communityCode;
+
+  /// No description provided for @communityResolve.
+  ///
+  /// In en, this message translates to:
+  /// **'Look up'**
+  String get communityResolve;
+
+  /// No description provided for @communityJoin.
+  ///
+  /// In en, this message translates to:
+  /// **'Join community'**
+  String get communityJoin;
+
+  /// No description provided for @communityReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm identity change'**
+  String get communityReplace;
+
+  /// No description provided for @communityChangeWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'The server address or key has changed. Verify both independently. Replacing it clears the previous session, local history, drafts and cache. You must sign in again.'**
+  String get communityChangeWarning;
+
+  /// No description provided for @communityReplaceAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace and sign out'**
+  String get communityReplaceAction;
+
+  /// No description provided for @communityRemoveWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This removes the saved login, local history, drafts, pins and cache for this community only.'**
+  String get communityRemoveWarning;
+
+  /// No description provided for @communityError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save or open this community. Check its address and secure storage, then try again.'**
+  String get communityError;
+
+  /// No description provided for @communityResolveError.
+  ///
+  /// In en, this message translates to:
+  /// **'Code lookup or signature verification failed. Check the code, connection and directory settings.'**
+  String get communityResolveError;
+
+  /// No description provided for @communityLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin unavailable — retry secure storage'**
+  String get communityLocked;
+
   /// Application name
   ///
   /// In en, this message translates to:
@@ -2539,7 +2605,7 @@ abstract class AppLocalizations {
   /// No description provided for @serverUseHttpsOn.
   ///
   /// In en, this message translates to:
-  /// **'Try encrypted connection (falls back to HTTP)'**
+  /// **'Use HTTPS only'**
   String get serverUseHttpsOn;
 
   /// No description provided for @serverUseHttpsOff.

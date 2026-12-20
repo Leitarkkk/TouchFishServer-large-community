@@ -12,6 +12,9 @@ class AppNotification {
   final String topic;
   final String? senderKey;
   final String? roomId;
+  final String? communityId;
+  final String? communityLabel;
+  final int? recipientUid;
 
   const AppNotification({
     required this.id,
@@ -23,6 +26,9 @@ class AppNotification {
     this.avatarUrl,
     this.senderKey,
     this.roomId,
+    this.communityId,
+    this.communityLabel,
+    this.recipientUid,
   });
 
   factory AppNotification.fromNotificationInfo(NotificationInfo notification) {
@@ -41,13 +47,21 @@ class AppNotification {
     );
   }
 
-  bool get canReply =>
-      roomId != null && topic.startsWith('message.') && topic != 'message.summary';
+  // A message supports reply, but only the active recipient can send it.
+  bool canReplyIn(String? activeId, int? uid) =>
+      canReply &&
+      activeId != null &&
+      uid != null &&
+      communityId == activeId &&
+      recipientUid == uid;
 
-  String get payload => jsonEncode({
-    'route': route,
-    if (roomId != null) 'room_id': roomId,
-  });
+  bool get canReply =>
+      roomId != null &&
+      topic.startsWith('message.') &&
+      topic != 'message.summary';
+
+  String get payload =>
+      jsonEncode({'route': route, if (roomId != null) 'room_id': roomId});
 
   AppNotification copyWith({String? avatarUrl}) => AppNotification(
     id: id,
@@ -59,7 +73,37 @@ class AppNotification {
     avatarUrl: avatarUrl ?? this.avatarUrl,
     senderKey: senderKey,
     roomId: roomId,
+    communityId: communityId,
+    communityLabel: communityLabel,
+    recipientUid: recipientUid,
   );
+
+  AppNotification inCommunity(String community, int uid, {String? label}) {
+    final uri = Uri.parse(route);
+    final scope = '${Uri.encodeComponent(community)}:$uid:';
+    return AppNotification(
+      id: '$scope$id',
+      title: label == null ? title : '$label · $title',
+      body: body,
+      route: uri
+          .replace(
+            queryParameters: {
+              ...uri.queryParameters,
+              'communityId': community,
+              'uid': '$uid',
+            },
+          )
+          .toString(),
+      topic: topic,
+      subtitle: subtitle,
+      avatarUrl: avatarUrl,
+      senderKey: senderKey == null ? null : '$scope$senderKey',
+      roomId: roomId,
+      communityId: community,
+      communityLabel: label,
+      recipientUid: uid,
+    );
+  }
 
   static ({String route, String? roomId}) parsePayload(String payload) {
     try {
@@ -86,6 +130,9 @@ class AppNotification {
     return null;
   }
 
+  static String messageRoute(String roomId, int? mid) =>
+      mid != null && mid > 0 ? '/chat/$roomId?mid=$mid' : '/chat/$roomId';
+
   static String routeFor(NotificationInfo notification) {
     final actionUri = notification.meta['action_uri'];
     if (actionUri is String) {
@@ -98,7 +145,7 @@ class AppNotification {
 
     if (notification.isMessageEvent) {
       final roomId = roomIdFor(notification);
-      if (roomId != null) return '/chat/$roomId';
+      if (roomId != null) return messageRoute(roomId, notification.mid);
     }
     if (notification.isAnnouncementEvent) return '/announcement';
     if (notification.isForumEvent) {

@@ -16,6 +16,8 @@ import '../l10n/app_localizations.dart';
 import '../utils/l10n.dart';
 import '../utils/notification_avatar_attachment.dart';
 import '../utils/talker.dart';
+import 'auth_state.dart';
+import 'community_inbox.dart';
 import 'inline_reply_service.dart';
 import 'permission_center.dart';
 
@@ -29,6 +31,8 @@ List<AndroidNotificationAction> buildInlineReplyActions(
       'reply',
       l10n.notificationReplyAction,
       inputs: [AndroidNotificationActionInput(label: l10n.notificationReplyInputHint)],
+      // Deliver the action in the isolate holding the selected session.
+      showsUserInterface: true,
       allowGeneratedReplies: true,
       cancelNotification: false,
       semanticAction: SemanticAction.reply,
@@ -152,7 +156,31 @@ class AppNotificationService extends ChangeNotifier
       FlutterLocalNotificationsPlugin();
   final Map<String, Timer> _timers = {};
   final List<AppNotificationItem> _items = [];
-  final NotificationLevelState _levelState = NotificationLevelState();
+  final _levels = <(String?, int?), NotificationLevelState>{};
+
+  NotificationLevelState _aggregate(AppNotification notification) {
+    _levels.removeWhere((_, state) {
+      state.prune(_levelStateTtl);
+      return state.senderCount == 0;
+    });
+    final key = (notification.communityId, notification.recipientUid);
+    final state = _levels.putIfAbsent(key, NotificationLevelState.new);
+    state.add(notification);
+    return state;
+  }
+
+  AppNotification scope(AppNotification notification) {
+    final id = CommunityInbox.instance.activeId;
+    final uid = AuthState.instance.uid;
+    if (notification.communityId != null || id == null || uid == null) {
+      return notification;
+    }
+    return notification.inCommunity(id, uid, label: CommunityInbox.instance.activeLabel);
+  }
+
+  bool _canReply(AppNotification notification) {
+    return notification.canReplyIn(CommunityInbox.instance.activeId, AuthState.instance.uid);
+  }
   GoRouter? _router;
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   bool _initialized = false;
@@ -301,7 +329,7 @@ class AppNotificationService extends ChangeNotifier
     }
     _timers.clear();
     _items.clear();
-    _levelState.clear();
+    _levels.clear();
     notifyListeners();
   }
 
@@ -310,6 +338,7 @@ class AppNotificationService extends ChangeNotifier
       didChangeAppLifecycleState(state);
 
   Future<void> present(AppNotification notification) async {
+    notification = scope(notification);
     final settings = SettingsService.instance;
     if (!_isNotificationTypeEnabled(notification)) return;
 
@@ -327,20 +356,20 @@ class AppNotificationService extends ChangeNotifier
     if (await _shouldShowInApp()) {
       if (_suppressInAppBanners) return;
       if (!settings.getValue<bool>('inAppNotifications', true)) return;
-      _levelState.add(notification);
+      _aggregate(notification);
       _playNotificationFeedback();
       _rebuildAggregatedBanners();
       return;
     }
 
     if (!settings.getValue<bool>('systemNotifications', true)) return;
-    _levelState.add(notification);
-    await _showAggregatedSystemNotification();
+    await _showAggregatedSystemNotification(_aggregate(notification));
   }
 
   /// 强提醒
   /// 绕过登录时的横幅抑制
   Future<void> presentUrgent(AppNotification notification) async {
+    notification = scope(notification);
     if (!canShowInApp(notification)) return;
     if (!await _shouldShowInApp()) {
       if (kIsWeb) return;
@@ -384,41 +413,22 @@ class AppNotificationService extends ChangeNotifier
   /// 二级：每个联系人保留一条，显示该联系人的最后一条消息
   void _rebuildAggregatedBanners() {
     final level = notificationLevel;
-    _levelState.prune(_levelStateTtl);
-
     final newItems = <AppNotificationItem>[];
-
-    if (level == NotificationLevel.minimal) {
-      if (_levelState.senderCount > 0) {
-        final summary = _buildSummaryNotification(
-          currentAppLocalizations(),
-        );
-        newItems.add(
-          AppNotificationItem(
-            notification: summary,
-            index: 0,
-            duration: appNotificationBaseDuration,
-          ),
-        );
-      }
-    } else {
-      final entries = _levelState.latestBySender.entries.toList();
-      for (var i = 0; i < entries.length; i++) {
-        final notification = entries[i].value;
-        newItems.add(
-          AppNotificationItem(
-            notification: notification,
-            index: i,
-            duration: appNotificationBaseDuration + Duration(seconds: i),
-          ),
-        );
+    for (final state in _levels.values) {
+      final entries = level == NotificationLevel.minimal
+          ? [_buildSummaryNotification(currentAppLocalizations(), state)]
+          : state.latestBySender.values;
+      for (final notification in entries) {
+        final index = newItems.length;
+        newItems.add(AppNotificationItem(
+          notification: notification,
+          index: index,
+          duration: appNotificationBaseDuration + Duration(seconds: index),
+        ));
       }
     }
 
-    final liveIds = newItems
-        .map((item) => item.notification.id)
-        .toSet();
-
+    final liveIds = newItems.map((item) => item.notification.id).toSet();
     // 只清理已不在列表定时器
     _timers.removeWhere((id, timer) {
       if (liveIds.contains(id)) return false;
@@ -437,32 +447,32 @@ class AppNotificationService extends ChangeNotifier
     notifyListeners();
   }
 
-  AppNotification _buildSummaryNotification(AppLocalizations l10n) {
-    final contacts = _levelState.senderCount;
-    final messages = _levelState.messageCount;
-    return AppNotification(
+  AppNotification _buildSummaryNotification(AppLocalizations l10n, NotificationLevelState state) {
+    final newest = state.newest!;
+    final summary = AppNotification(
       id: 'level_summary',
       title: l10n.notificationSummaryTitle,
-      body: l10n.notificationLevelSummary(contacts, messages),
-      route: '/chat',
+      body: l10n.notificationLevelSummary(state.senderCount, state.messageCount),
+      route: newest.communityId == null ? '/chat' : newest.route,
       topic: 'message.summary',
       subtitle: l10n.notificationSummarySubtitle,
     );
+    if (newest.communityId == null) return summary;
+    return summary.inCommunity(newest.communityId!, newest.recipientUid!,
+        label: newest.communityLabel);
   }
 
   /// 聚合模式下的系统通知：将聚合状态直接显示为一条系统通知。
-  Future<void> _showAggregatedSystemNotification() async {
-    if (_levelState.senderCount == 0) return;
+  Future<void> _showAggregatedSystemNotification(NotificationLevelState state) async {
+    if (state.senderCount == 0) return;
     final l10n = currentAppLocalizations();
     final level = notificationLevel;
-    final summary = _buildSummaryNotification(l10n);
+    final summary = _buildSummaryNotification(l10n, state);
     // 取真正最新
-    final notification = _levelState.newest;
+    final notification = state.newest;
     if (notification == null) return;
 
-    final body = level == NotificationLevel.minimal
-        ? '${summary.body}\n${notification.body}'
-        : notification.body;
+    final display = level == NotificationLevel.minimal ? summary : notification;
 
     final androidDetails = AndroidNotificationDetails(
       'touchfish_notifications',
@@ -476,7 +486,7 @@ class AppNotificationService extends ChangeNotifier
       ),
       visibility: _lockscreenVisibility,
       actions:
-          level == NotificationLevel.perSender && notification.canReply
+          level == NotificationLevel.perSender && _canReply(notification)
               ? buildInlineReplyActions(l10n)
               : null,
     );
@@ -485,11 +495,11 @@ class AppNotificationService extends ChangeNotifier
 
     try {
       await _localNotifications.show(
-        _stableId('level_aggregate'),
-        notification.title,
-        body,
+        _stableId(summary.id),
+        display.title,
+        display.body,
         details,
-        payload: notification.payload,
+        payload: display.payload,
       );
     } catch (error, stackTrace) {
       talker.error('Failed to show aggregated system notification', error, stackTrace);
@@ -576,12 +586,13 @@ class AppNotificationService extends ChangeNotifier
     final item = _items[index];
     _items[index] = item.copyWith(dismissed: true);
 
+    final scopeKey = (item.notification.communityId, item.notification.recipientUid);
     final senderKey = item.notification.senderKey;
     if (item.notification.topic == 'message.summary') {
       // 一级汇总横幅消失后重新计数
-      _levelState.clear();
+      _levels.remove(scopeKey);
     } else if (senderKey != null && senderKey.isNotEmpty) {
-      _levelState.removeSender(senderKey);
+      _levels[scopeKey]?.removeSender(senderKey);
     }
     Timer(const Duration(milliseconds: 600), () {
       if (_items.any((item) => item.notification.id == id && item.dismissed)) {
@@ -603,7 +614,7 @@ class AppNotificationService extends ChangeNotifier
     }
     _timers.clear();
     _items.clear();
-    _levelState.clear();
+    _levels.clear();
     notifyListeners();
   }
 
@@ -614,6 +625,17 @@ class AppNotificationService extends ChangeNotifier
 
   void openRoute(String route, {bool replace = false}) {
     if (!route.startsWith('/')) return;
+    if (Uri.tryParse(route)?.queryParameters.containsKey('communityId') ?? false) {
+      final previous = CommunityInbox.instance.activeId;
+      unawaited(CommunityInbox.instance.open(route, (target) {
+        _navigate(target, replace: replace || previous != CommunityInbox.instance.activeId);
+      }));
+      return;
+    }
+    _navigate(route, replace: replace);
+  }
+
+  void _navigate(String route, {required bool replace}) {
     final router = _router;
     if (router == null) return;
     if (router.routerDelegate.currentConfiguration.uri.toString() == route) {
@@ -689,7 +711,7 @@ class AppNotificationService extends ChangeNotifier
         playSound: playSound,
         largeIcon: senderAvatar,
         visibility: _lockscreenVisibility,
-        actions: notification.canReply
+        actions: _canReply(notification)
             ? buildInlineReplyActions(l10n)
             : null,
       ),
@@ -754,7 +776,7 @@ class AppNotificationService extends ChangeNotifier
       clear();
     }
     // 分级设置变更时清空聚合并重建横幅
-    _levelState.clear();
+    _levels.clear();
     _rebuildAggregatedBanners();
     if (!_localNotificationsReady &&
         SettingsService.instance.getValue<bool>('systemNotifications', true)) {

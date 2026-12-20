@@ -5,6 +5,7 @@ import '../models/app_notification.dart';
 import '../utils/talker.dart';
 import 'api/tf_api_client.dart';
 import 'auth_state.dart';
+import 'community_inbox.dart';
 
 class InlineReplyService {
   InlineReplyService._();
@@ -66,7 +67,10 @@ class InlineReplyService {
     }
 
     final credentials = await resolveCredentials();
-    if (credentials == null) return false;
+    if (credentials == null || !CommunityInbox.matches(
+        target.route, CommunityInbox.instance.activeId, credentials.uid)) {
+      return false;
+    }
 
     final result = await TfApiClient.instance.sendMessage(
       credentials.uid,

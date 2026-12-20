@@ -35,6 +35,32 @@ class LocalMessageStore {
 
   void clearScope() => _scope = null;
 
+  /// The UID may have been forgotten at logout. Close every handle and delete
+  /// this origin's databases only, including SQLite sidecars.
+  Future<void> removeCommunity(String server) async {
+    final prefix = '$server\x00';
+    await Future.wait([
+      for (final e in _openingDatabases.entries)
+        if (e.key.startsWith(prefix)) e.value,
+    ]);
+    final openKeys = _databases.keys.where((key) => key.startsWith(prefix));
+    for (final key in openKeys.toList()) {
+      _databases.remove(key)?.dispose();
+    }
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(support.path, 'touchfish'));
+    if (!await dir.exists()) return;
+    final encoded = base64Url.encode(utf8.encode(server)).replaceAll('=', '');
+    final pattern = RegExp(
+      '^messages_${encoded}_' r'\d+\.sqlite3(?:-wal|-shm|-journal)?$',
+    );
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File && pattern.hasMatch(p.basename(entity.path))) {
+        await entity.delete();
+      }
+    }
+  }
+
   ({String server, int uid})? get currentScope => _scope;
 
   ({String server, int uid}) _requireScope() {
@@ -97,7 +123,7 @@ class LocalMessageStore {
     final legacyServer = '${uri.host}_${uri.port}';
     await _importSharedDatabase(db, dir, server, legacyServer);
     await _importLegacyFiles(db, server, legacyServer);
-    await _migrateSyncPoints(db);
+    await _migrateSyncPoints(db, server, uid);
     if (version < 2) {
       _backfillSearch(db);
       db.execute('PRAGMA user_version = 2');
@@ -252,7 +278,7 @@ class LocalMessageStore {
   }
 
   /// 迁移!
-  Future<void> _migrateSyncPoints(Database db) async {
+  Future<void> _migrateSyncPoints(Database db, String server, int uid) async {
     final migrated = db.select('SELECT value FROM metadata WHERE key = ?', [
       'sync_points_migrated',
     ]);
@@ -262,7 +288,7 @@ class LocalMessageStore {
       final rows = db.select(
         'SELECT room_id, payload FROM messages '
         'WHERE server_key = ? AND uid = ?',
-        [_requireScope().server, _requireScope().uid],
+        [server, uid],
       );
       final maxMidByRoom = <String, int>{};
       for (final row in rows) {
