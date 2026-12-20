@@ -58,6 +58,7 @@ from datetime import datetime
 from file_types import IMAGE_TYPES, detect_file_type, is_valid_file_hash, mime_from_name
 import oss_store
 import external_auth_providers
+import admin_analysis
 from sync_limits import SYNC_MAX_LIMIT, parse_sync_missing_sequences
 from error_codes import legacy_bool_text
 
@@ -711,6 +712,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/auth/manage/update", "/auth/manage/signing_keys/rotate",
         "/auth/change_auth", "/auth/server_settings/update",
         "/admin/invite_codes/create", "/admin/invite_codes/revoke",
+        "/admin/ai/summary",
         "/punishment/create", "/punishment/revoke", "/ticket/handle",
         "/announcement/upload_announcement", "/announcement/edit_announcement",
         "/announcement/delete_announcement",
@@ -3814,6 +3816,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if operator is None:
             return None, {"success": False, "error": "forbidden"}
         return operator, None
+
+    admin_analysis.register(app, api, resolve_auth, _is_http_plaintext_allowed,
+                            read_config, messages_cursor, group_cursor, user_cursor)
 
     @api("/admin/invite_codes/create", methods=["POST"])
     def invite_codes_create(req):

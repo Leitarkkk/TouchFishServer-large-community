@@ -21,6 +21,7 @@
 - [group.md](group.md) 群聊相关 API
 - [challenges.md](challenges.md) 入群与好友验证问题
 - [message.md](message.md) 消息与聊天相关 API
+- [analysis.md](analysis.md) 管理端群聊总结任务与社区健康统计
 - [notification.md](notification.md) 通知系统与实时推送 API
 - [search.md](search.md) 用户/群组搜索 API
 - [sticker.md](sticker.md) 表情包相关（为什么要单开呢？我也不知道） API

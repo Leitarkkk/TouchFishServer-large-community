@@ -242,6 +242,8 @@ class MessagesDb(Db):
                ON messages(receiver_uid, send_time DESC)""",
             """CREATE INDEX IF NOT EXISTS idx_messages_group
                ON messages(group_id, send_time DESC)""",
+            """CREATE INDEX IF NOT EXISTS idx_messages_health_time
+               ON messages(send_time, mid)""",
             """CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client_mid
                ON messages(sender_uid, client_mid) WHERE client_mid IS NOT NULL""",
             """CREATE INDEX IF NOT EXISTS idx_messages_room_seq

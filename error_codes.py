@@ -5,6 +5,8 @@ ERROR！！！！！
 import time
 
 ERRORS = {
+    "ai_disabled": ("ai_disabled", "AI summaries are disabled", 403),
+    "ai_quota_exceeded": ("ai_quota_exceeded", "AI summary quota exhausted", 429),
     "token_expired": ("AUTH_TOKEN_EXPIRED", "Token has expired", 401),
     "session_replaced": ("AUTH_SESSION_REPLACED", "Session was replaced because the active session limit was reached", 401),
     "session_revoked": ("AUTH_SESSION_REVOKED", "Session was signed out from another device", 401),
