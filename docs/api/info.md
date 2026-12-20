@@ -118,6 +118,6 @@ HS256 模式下 JWKS 为空数组，属正常现象。
 `min_search_length` 为搜索关键词的最小长度（默认 2）。
 
 `community` 描述社区形态：`mode` 为 `multi`（多群组，默认）或 `single`（单社区空间）；
-`group_create_policy` 下发最终生效的建群策略 `everyone`（默认）/`admin_only`/`disabled`（`single` 模式下未禁用时恒为 `admin_only`）；`groups_limit` 同顶层字段。
+`group_create_policy` 下发最终生效的建群策略 `everyone`（默认）/`admin_only`/`disabled`（`features.chat.group_create=false` 时恒为 `disabled`，`single` 模式下未禁用时恒为 `admin_only`）；`groups_limit` 同顶层字段。
 老服务端没有该对象，客户端缺失时应回落到 `multi` + `everyone`。
 
