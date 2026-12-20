@@ -79,6 +79,16 @@ def test_ddl_translates_for_mysql_and_postgres(dialect_cls):
         assert "UNIQUE INDEX" in translated[1].upper()
 
 
+@pytest.mark.parametrize("dialect_cls", [MySQLDialect, PostgreSQLDialect])
+def test_timestamp_translation_preserves_string_values(dialect_cls):
+    dialect = dialect_cls()
+    ddl, _ = dialect.prepare_sql(
+        "CREATE TABLE example (created_at REAL, status VARCHAR(12) DEFAULT 'real')")
+    assert "DOUBLE" in ddl and "DEFAULT 'real'" in ddl
+    query, _ = dialect.prepare_sql("SELECT 'real', 'text real' FROM example")
+    assert "SELECT 'real', 'text real'" in query
+
+
 def test_legacy_database_defaults_to_open_registration():
     h = Harness()  # 没有 registration_mode 的旧配置
     try:
