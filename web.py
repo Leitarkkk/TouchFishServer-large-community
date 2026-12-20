@@ -1079,7 +1079,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             elif not group_cursor.query_gid(target_id):
                 raise ValueError("default group does not exist")
 
-    def apply_default_join_targets(uid, cfg=None):
+    def apply_default_join_targets(uid, cfg=None, *, skip_gid=None):
         cfg = cfg or read_config()
         try:
             targets = normalize_default_join_targets(cfg.get("default_join_targets", []))
@@ -1091,7 +1091,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if target.startswith("U"):
                     if target_id != uid and user_cursor.uid_query(target_id):
                         user_cursor.ensure_friend(uid, target_id)
-                elif group_cursor.query_gid(target_id):
+                elif target_id != skip_gid and group_cursor.query_gid(target_id):
                     group_cursor.add_member(target_id, uid)
             except Exception as e:
                 print("[WARN] default join {} 失败: {}".format(target, e))
@@ -2047,6 +2047,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             candidate = (candidate or "ext") + "_ext"
         return candidate
 
+    def _created_user_uid(username, created_at):
+        try:
+            return user_cursor.username_query(username)[0][0]
+        except Exception:
+            # Only clean up the row from this registration, not a reused name.
+            try:
+                rows = user_cursor.query(
+                    "SELECT uid FROM users WHERE username = ? AND create_time = ?",
+                    (username, created_at),
+                )
+                if rows:
+                    user_cursor.delete_user(rows[0][0])
+            except Exception:
+                app.logger.exception("Failed to clean up new user after readback failure")
+            raise
+
     def auto_create_external_user(payload, sub):
         """
         外部身份自动建号（随机密码，仅能经外部平台登录）
@@ -2064,15 +2080,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 trial = candidate[:20 - len(suffix)] + suffix
             if not user_cursor.validate_username(trial):
                 continue
-            if user_cursor.user_create(trial, secrets.token_hex(32), time.time(), email, stat="user"):
-                uid = user_cursor.username_query(trial)[0][0]
+            created_at = time.time()
+            if user_cursor.user_create(trial, secrets.token_hex(32), created_at, email, stat="user"):
+                uid = _created_user_uid(trial, created_at)
                 break
         if uid is None:
             return None
         if not ensure_notification_table(uid):
             user_cursor.delete_user(uid)
             return None
-        apply_default_join_targets(uid)
         return uid
 
     def _join_invite_bound_group(target_uid, bound_gid):
@@ -2158,8 +2174,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 else:
                     uid = created_uid
                     created_uid = None
-                    if redeemed is not None and redeemed[8] is not None:
-                        _join_invite_bound_group(uid, redeemed[8])
+                    bound_gid = redeemed[8] if redeemed is not None else None
+                    apply_default_join_targets(uid, cfg, skip_gid=bound_gid)
+                    _join_invite_bound_group(uid, bound_gid)
             except Exception:
                 if created_uid is not None:
                     try:
@@ -2785,51 +2802,44 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
     def _finish_register(cfg, username, password, email, is_email_activate, redeemed, rollback_invite):
         initial_stat = "pending" if is_email_activate else "user"
-        succeeded = user_cursor.user_create(username, password, time.time(), email, stat=initial_stat)
+        created_at = time.time()
+        succeeded = user_cursor.user_create(username, password, created_at, email, stat=initial_stat)
         if not succeeded:
             rollback_invite()
             return bool_res()[False]
-        target_uid = None
+        target_uid = _created_user_uid(username, created_at)
         try:
-            target_uid = user_cursor.username_query(username)[0][0]
-            if is_email_activate and not register_tool.email_code_async(
-                    cfg["email_activate"], port_api, email, cfg["email_password"],
-                    locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
-                user_cursor.delete_user(target_uid)
-                rollback_invite()
-                return bool_res()[False]
             if not ensure_notification_table(target_uid):
                 user_cursor.delete_user(target_uid)
                 rollback_invite()
                 return bool_res()[False]
-            apply_default_join_targets(target_uid, cfg)
-            if redeemed is not None and redeemed[8] is not None:
-                if is_email_activate:
-                    invite_cursor.defer_bound_group(target_uid, redeemed[8])
-                else:
-                    _join_invite_bound_group(target_uid, redeemed[8])
+            bound_gid = redeemed[8] if redeemed is not None else None
+            if is_email_activate:
+                # Activation can finish as soon as the email is queued.
+                if bound_gid is not None and invite_cursor is not None:
+                    invite_cursor.defer_bound_group(target_uid, bound_gid)
+                if not register_tool.email_code_async(
+                        cfg["email_activate"], port_api, email, cfg["email_password"],
+                        locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
+                    if bound_gid is not None and invite_cursor is not None:
+                        invite_cursor.pop_pending_bound_group(target_uid)
+                    user_cursor.delete_user(target_uid)
+                    rollback_invite()
+                    return bool_res()[False]
+            apply_default_join_targets(target_uid, cfg, skip_gid=bound_gid)
+            if not is_email_activate:
+                _join_invite_bound_group(target_uid, bound_gid)
             return bool_res()[True]
         except Exception:
-            if target_uid is None:
-                try:
-                    rows = user_cursor.query(
-                        "SELECT uid FROM users WHERE username = ? COLLATE NOCASE",
-                        (username,),
-                    )
-                    if rows:
-                        target_uid = rows[0][0]
-                except Exception:
-                    target_uid = None
-            if target_uid is not None:
-                try:
-                    if invite_cursor is not None:
-                        invite_cursor.pop_pending_bound_group(target_uid)
-                except Exception:
-                    pass
-                try:
-                    user_cursor.delete_user(target_uid)
-                except Exception:
-                    pass
+            try:
+                if invite_cursor is not None:
+                    invite_cursor.pop_pending_bound_group(target_uid)
+            except Exception:
+                pass
+            try:
+                user_cursor.delete_user(target_uid)
+            except Exception:
+                pass
             rollback_invite()
             raise
 
