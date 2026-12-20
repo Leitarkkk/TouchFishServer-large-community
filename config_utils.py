@@ -122,8 +122,10 @@ def normalize_group_create_policy(value):
 
 
 def effective_group_create_policy(cfg):
-    """single 模式按 admin_only 执行，除非已被 disabled。"""
+    """全局开关优先；single 模式按 admin_only 执行，除非已被 disabled。"""
     cfg = cfg if isinstance(cfg, dict) else {}
+    if not feature_gate(cfg, "chat", "group_create"):
+        return "disabled"
     policy = normalize_group_create_policy(cfg.get("group_create_policy"))
     if normalize_community_mode(cfg.get("community_mode")) == "single" and policy == "everyone":
         return "admin_only"

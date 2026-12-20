@@ -48,6 +48,7 @@ from config_utils import get_features, normalize_default_join_targets, feature_g
 from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_community_mode, normalize_group_create_policy, effective_group_create_policy, normalize_groups_limit
 from config_utils import REGISTRATION_MODES, normalize_registration_mode
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
+from config_utils import MAX_PASSWORD_LENGTH
 from json_store import read_json, update_json
 from datetime import datetime
 from file_types import IMAGE_TYPES, detect_file_type, is_valid_file_hash, mime_from_name
@@ -1095,11 +1096,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             except Exception as e:
                 print("[WARN] default join {} 失败: {}".format(target, e))
 
-    def parse_int_setting(value, minimum=0, allow_unlimited=False):
+    def parse_int_setting(value, minimum=0, allow_unlimited=False, maximum=1 << 62):
         if isinstance(value, (bool, float)):
             raise ValueError("bool or float is not a valid integer setting")
         parsed = int(value)
-        if parsed > (1 << 62):
+        if parsed > maximum:
             raise ValueError("setting exceeds maximum integer bound")
         if allow_unlimited and parsed == -1:
             return parsed
@@ -3242,10 +3243,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 updates["max_post_content_length"] = parse_int_setting(req["max_post_content_length"], minimum=1, allow_unlimited=True)
 
             if "min_username_length" in req:
-                updates["min_username_length"] = parse_int_setting(req["min_username_length"], minimum=4)
+                updates["min_username_length"] = parse_int_setting(req["min_username_length"], minimum=4, maximum=20)
 
             if "min_password_length" in req:
-                updates["min_password_length"] = parse_int_setting(req["min_password_length"], minimum=1)
+                updates["min_password_length"] = parse_int_setting(
+                    req["min_password_length"], minimum=1, maximum=MAX_PASSWORD_LENGTH)
 
             if "max_sticker_packs_per_user" in req:
                 updates["max_sticker_packs_per_user"] = parse_int_setting(req["max_sticker_packs_per_user"], minimum=1, allow_unlimited=True)
@@ -3426,6 +3428,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
 
             def _apply(current):
                 current.update(updates)
+                if "min_group_name_length" in updates or "max_group_name_length" in updates:
+                    if current.get("min_group_name_length", 1) > current.get("max_group_name_length", 50):
+                        raise ValueError("empty group name length range")
                 if pending_features is not None:
                     current["features"] = merge_features(
                         current.get("features"), pending_features
