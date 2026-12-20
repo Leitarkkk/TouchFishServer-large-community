@@ -43,6 +43,18 @@ def test_single_mode_publishes_effective_admin_only_policy(h):
     assert community == {"mode": "single", "group_create_policy": "admin_only", "groups_limit": 30}
 
 
+def test_feature_switch_overrides_policy_without_changing_configured_value(h):
+    uid, pwd = h.make_user("root_user", stat="root")
+    body = {"uid": uid, "password": pwd, "community_mode": "single",
+            "group_create_policy": "everyone", "features": {"chat": {"group_create": False}}}
+    settings = h.post("/auth/server_settings/update", body)
+    assert settings["group_create_policy"] == "everyone"
+    assert _info(h)["community"]["group_create_policy"] == "disabled"
+    assert settings["community"]["group_create_policy"] == "disabled"
+    body["features"]["chat"]["group_create"] = True
+    assert h.post("/auth/server_settings/update", body)["community"]["group_create_policy"] == "admin_only"
+
+
 def test_root_settings_response_contains_community(h):
     uid, pwd = h.make_user("root_user", stat="root")
     res = h.post("/auth/server_settings/update",
