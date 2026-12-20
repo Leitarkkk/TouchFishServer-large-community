@@ -889,7 +889,13 @@ class TfServerConfig {
               Map<String, dynamic>.from(json['theme'] as Map),
             )
           : TfThemeConfig.builtIn,
-      themeVersion: _parseIntValue(json['theme_version'], 1),
+      // /info、旧版服务端或错误响应没有可供管理端覆盖的主题快照。
+      themeVersion:
+          json['theme'] is Map &&
+              json['error'] == null &&
+              json['success'] != false
+          ? _parseIntValue(json['theme_version'], 0)
+          : 0,
       themeUpdatedBy: _parseOptionalIntValue(json['theme_updated_by']),
       themeUpdatedAt: json['theme_updated_at'] is num
           ? (json['theme_updated_at'] as num).toDouble()
@@ -1168,6 +1174,7 @@ class TfApiClient {
 
   RSAPublicKey? _cachedPubKey;
   String? _cachedBaseUrl;
+  int _serverGeneration = 0;
   String? _cachedPem;
   TfServerConfig? _cachedServerConfig;
   String? _cachedAppVersion;
@@ -1342,8 +1349,10 @@ class TfApiClient {
     }
   }
 
-  Future<ServerInfo?> _loadSelectedServer() async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<ServerInfo?> _loadSelectedServer() async =>
+      selectedServer(await SharedPreferences.getInstance());
+
+  static ServerInfo? selectedServer(SharedPreferences prefs) {
     final serversJson = prefs.getStringList('serversV2');
     final selectedIndex = prefs.getInt('selectedServerIndex') ?? 0;
     if (serversJson != null && serversJson.isNotEmpty) {
@@ -1375,8 +1384,11 @@ class TfApiClient {
 
   Future<String> getBaseUrl() async {
     if (_cachedBaseUrl != null) return _cachedBaseUrl!;
+    final generation = _serverGeneration;
     final serverInfo = await _loadSelectedServer();
     final baseUrl = await _resolveBaseUrlFor(serverInfo);
+    // 旧服务器的 HTTPS 探测可能晚于新服务器的主题请求完成。
+    if (generation != _serverGeneration) return baseUrl;
     _cachedBaseUrl = baseUrl;
     _reportTransportSecurity(serverInfo, baseUrl);
     return baseUrl;
@@ -1417,6 +1429,7 @@ class TfApiClient {
   }
 
   void invalidateCache() {
+    _serverGeneration++;
     _cachedPubKey = null;
     _cachedBaseUrl = null;
     _cachedPem = null;

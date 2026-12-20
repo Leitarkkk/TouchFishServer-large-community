@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lottie/lottie.dart';
 import 'package:touchfish_client/l10n/app_localizations.dart';
 import 'package:touchfish_client/models/theme_config.dart';
+import 'package:touchfish_client/theme/theme_mapper.dart';
 import 'package:touchfish_client/widgets/welcome_view.dart';
 
 Map<String, dynamic> _validLottie() => {
@@ -63,6 +64,33 @@ Widget _app(
 }
 
 void main() {
+  testWidgets(
+    'welcome titles stay readable with a dark primary on dark surfaces',
+    (tester) async {
+      for (final layout in TfWelcomeLayout.values) {
+        final config = _config(
+          layout: layout.name,
+        ).copyWith(colors: const TfThemeColors(darkPrimary: '#000000'));
+        final theme = tfBuildThemeData(config, brightness: Brightness.dark);
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: theme,
+            home: Scaffold(body: ThemeWelcomeView(config: config)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = tester.widget<Text>(find.text('My Title'));
+        expect(
+          tfContrastRatio(title.style!.color!, theme.colorScheme.surface),
+          greaterThanOrEqualTo(4.5),
+          reason: layout.name,
+        );
+      }
+    },
+  );
+
   testWidgets('hero layout renders copy and triggers start', (tester) async {
     var started = 0;
     await tester.pumpWidget(
@@ -115,6 +143,16 @@ void main() {
     expect(find.text('My Title'), findsOneWidget);
     expect(find.text('Start Now'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('minimal layout retains the configured description', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(_config(layout: 'minimal', description: 'Office hours')),
+    );
+    await tester.pump();
+    expect(find.text('Office hours'), findsOneWidget);
   });
 
   testWidgets('minimal layout hides feature list', (tester) async {

@@ -86,8 +86,12 @@ String _readText(
     value = value.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   }
   value = value.trim();
-  if (value.length > maxLength) return fallback;
-  for (final code in value.codeUnits) {
+  // Python 的 len(str) 按码点计数，不能把一个表情的代理对算两次。
+  var length = 0;
+  for (final code in value.runes) {
+    if (++length > maxLength || (code >= 0xd800 && code <= 0xdfff)) {
+      return fallback;
+    }
     final allowedNewline = allowNewlines && (code == 0x0a || code == 0x09);
     if (code == 0x7f || (code < 0x20 && !allowedNewline)) return fallback;
   }

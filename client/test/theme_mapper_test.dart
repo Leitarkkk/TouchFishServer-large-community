@@ -143,6 +143,15 @@ void main() {
   });
 
   group('asset url resolution', () {
+    test('previews skip incomplete URLs and preserve mixed-case schemes', () {
+      const base = 'https://server.example';
+      const cdn = 'HTTPS://cdn.example/background.png';
+      expect(tfResolveThemeAssetUrl(cdn, base), cdn);
+      expect(tfResolveThemeAssetUrl('https://', base), isEmpty);
+      expect(tfResolveThemeAssetUrl('partial', base), isEmpty);
+      expect(tfResolveThemeAssetUrl('/file/get_file/image', null), isEmpty);
+    });
+
     test('keeps absolute urls and joins relative paths', () {
       expect(
         tfResolveThemeAssetUrl('https://cdn.example.com/a.png', 'http://s:1'),

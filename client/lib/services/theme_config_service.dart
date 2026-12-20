@@ -37,6 +37,14 @@ class ThemeConfigService extends ChangeNotifier {
   String? _etag;
   bool _initialized = false;
   int _refreshGeneration = 0;
+  String? _serverKey;
+
+  // 不做 HTTPS 探测：离线也要能在首帧前核对缓存归属。
+  static String? _selectedServerKey(SharedPreferences prefs) {
+    final server = TfApiClient.selectedServer(prefs);
+    if (server == null) return null;
+    return jsonEncode([server.address, server.apiPort, server.useHttps]);
+  }
 
   TfThemeConfig get config => _config;
   int get version => _version;
@@ -50,10 +58,11 @@ class ThemeConfigService extends ChangeNotifier {
   Future<void> init() async {
     try {
       final prefs = await _preferences();
+      _serverKey = _selectedServerKey(prefs);
       final raw = prefs.getString(_cacheKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
-        if (decoded is Map) {
+        if (decoded is Map && decoded['server'] == _serverKey) {
           final map = Map<String, dynamic>.from(decoded);
           final cachedVersion = map['version'] is int
               ? map['version'] as int
@@ -91,18 +100,21 @@ class ThemeConfigService extends ChangeNotifier {
   /// 切换或编辑当前服务器后调用：丢弃上一台服务器的主题、版本与 ETag，
   /// 清理缓存并立刻向新服务器拉取；旧服务器的在途响应会被丢弃。
   Future<void> switchServer() async {
-    _refreshGeneration++;
+    final generation = ++_refreshGeneration;
+    _serverKey = null;
     _config = TfThemeConfig.builtIn;
     _version = 0;
     _etag = null;
     notifyListeners();
     try {
       final prefs = await _preferences();
+      if (generation != _refreshGeneration) return;
+      _serverKey = _selectedServerKey(prefs);
       await prefs.remove(_cacheKey);
     } catch (e) {
       talker.warning('ThemeConfigService failed to clear cache', e);
     }
-    await refresh();
+    if (generation == _refreshGeneration) await refresh();
   }
 
   /// 拉取服务端主题。失败/断网时保持当前主题。
@@ -131,26 +143,12 @@ class ThemeConfigService extends ChangeNotifier {
       final serverVersion = payload['version'] is int
           ? payload['version'] as int
           : null;
-      final rawTheme = payload['theme'];
-      if (rawTheme is! Map) {
-        // 服务端配置被删除/缺失：回落内置主题，而不是保留坏状态或崩溃
-        _config = TfThemeConfig.builtIn;
-        _version = serverVersion ?? (_version > 0 ? _version : 1);
-        _etag = result.etag;
-        await _persist();
-        if (generation != _refreshGeneration) return;
-        notifyListeners();
-        return;
-      }
-      final parsed = TfThemeConfig.fromJson(
-        Map<String, dynamic>.from(rawTheme),
-      );
-      _config = parsed;
+      // 缺失的主题也属于新响应，不能复用上一个响应体的校验标签。
+      _config = TfThemeConfig.fromJson(payload['theme']);
       _version = serverVersion ?? (_version > 0 ? _version : 1);
-      _etag = result.etag ?? _etag;
-      await _persist();
-      if (generation != _refreshGeneration) return;
+      _etag = result.etag;
       notifyListeners();
+      await _persist();
     } catch (e) {
       if (generation != _refreshGeneration) return;
       talker.warning(
@@ -163,9 +161,11 @@ class ThemeConfigService extends ChangeNotifier {
   Future<void> _persist() async {
     try {
       final prefs = await _preferences();
+      if (!hasRemoteTheme || _serverKey != _selectedServerKey(prefs)) return;
       await prefs.setString(
         _cacheKey,
         jsonEncode({
+          'server': _serverKey,
           'version': _version,
           'etag': _etag,
           'theme': _config.toJson(),

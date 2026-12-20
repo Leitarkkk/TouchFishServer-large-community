@@ -127,6 +127,28 @@ void main() {
     expect(notifications, 1);
   });
 
+  test('a 200 without ETag drops the validator of the previous body', () async {
+    final sent = <String?>[];
+    final service = ThemeConfigService(
+      cacheKey: _cacheKey,
+      fetcher: (etag) async {
+        sent.add(etag);
+        return _ok(
+          _payload(version: sent.length),
+          etag: sent.length == 1 ? '"old"' : null,
+        );
+      },
+    );
+    await service.refresh();
+    await service.refresh();
+    final restored = ThemeConfigService(cacheKey: _cacheKey);
+    await restored.init();
+    expect(restored.version, 2);
+    expect(restored.etag, isNull);
+    await service.refresh();
+    expect(sent, [null, '"old"', null]);
+  });
+
   test('accepts a lower server version after the server is reset', () async {
     SharedPreferences.setMockInitialValues({
       _cacheKey: jsonEncode({
@@ -154,6 +176,29 @@ void main() {
     expect(service.version, 1);
     expect(service.etag, '"e1"');
     expect(service.config.brand.appName, 'Reset');
+  });
+
+  test('a concurrent 304 cannot hide a change waiting for cache IO', () async {
+    final writeStarted = Completer<void>();
+    final prefs = Completer<SharedPreferences>();
+    final service = ThemeConfigService(
+      cacheKey: _cacheKey,
+      preferences: () {
+        writeStarted.complete();
+        return prefs.future;
+      },
+      fetcher: (etag) async => etag == null
+          ? _ok(_payload(version: 2), etag: '"v2"')
+          : const TfClientThemeResponse(statusCode: 304, notModified: true),
+    );
+    final versions = <int>[];
+    service.addListener(() => versions.add(service.version));
+    final first = service.refresh();
+    await writeStarted.future;
+    await service.refresh();
+    prefs.complete(await SharedPreferences.getInstance());
+    await first;
+    expect(versions, [2]);
   });
 
   test('stale concurrent refresh response cannot overwrite the newer one', () async {
@@ -198,6 +243,59 @@ void main() {
         jsonDecode(prefs.getString(_cacheKey)!) as Map<String, dynamic>;
     expect(stored['version'], 4);
     expect(stored['etag'], '"e4"');
+  });
+
+  test('a restart mid-switch never restores another server’s cached theme', () async {
+    SharedPreferences.setMockInitialValues({
+      'serversV2': [
+        jsonEncode({'address': 'one.example', 'apiPort': '7001'}),
+        jsonEncode({'address': 'one.example', 'apiPort': '7002'}),
+      ],
+    });
+    final service = ThemeConfigService(
+      fetcher: (_) async => _ok(
+        _payload(version: 3, theme: {'brand': {'app_name': 'One'}}),
+        etag: '"one"',
+      ),
+    );
+    await service.init();
+    await service.refresh();
+    final same = ThemeConfigService();
+    await same.init();
+    expect(same.config.brand.appName, 'One');
+    expect(same.etag, '"one"');
+
+    // The selection was saved, but the app exited before clearing the cache.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('selectedServerIndex', 1);
+    final other = ThemeConfigService();
+    await other.init();
+    expect(other.config.brand.appName, isEmpty);
+    expect(other.etag, isNull);
+    expect(other.hasRemoteTheme, isFalse);
+  });
+
+  test('an older switch cannot erase a later successful refresh', () async {
+    final firstClear = Completer<SharedPreferences>();
+    final prefs = await SharedPreferences.getInstance();
+    var reads = 0;
+    var requests = 0;
+    final service = ThemeConfigService(
+      cacheKey: _cacheKey,
+      preferences: () => ++reads == 1 ? firstClear.future : Future.value(prefs),
+      fetcher: (_) async => ++requests == 1
+          ? _ok(_payload(version: 9), etag: '"latest"')
+          : const TfClientThemeResponse(),
+    );
+    final older = service.switchServer();
+    await service.switchServer();
+    firstClear.complete(prefs);
+    await older;
+
+    final restored = ThemeConfigService(cacheKey: _cacheKey);
+    await restored.init();
+    expect(restored.etag, '"latest"');
+    expect(requests, 1);
   });
 
   test('switchServer clears cached theme and fetches from the new server', () async {

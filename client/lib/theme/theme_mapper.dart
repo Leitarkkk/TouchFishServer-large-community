@@ -100,14 +100,11 @@ ThemeData tfBuildThemeData(
 /// 把服务端下发的相对资源路径（/file/get_file/...）拼成可加载的绝对 URL。
 String tfResolveThemeAssetUrl(String url, String? baseUrl) {
   final trimmed = url.trim();
-  if (trimmed.isEmpty) return '';
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return trimmed;
-  }
-  if (baseUrl == null || baseUrl.isEmpty) return trimmed;
+  if (trimmed.isEmpty || !isValidThemeUrl(trimmed)) return '';
+  if (!trimmed.startsWith('/')) return trimmed;
+  if (baseUrl == null || baseUrl.isEmpty) return '';
   final normalizedBase = baseUrl.endsWith('/')
       ? baseUrl.substring(0, baseUrl.length - 1)
       : baseUrl;
-  if (trimmed.startsWith('/')) return '$normalizedBase$trimmed';
-  return '$normalizedBase/$trimmed';
+  return '$normalizedBase$trimmed';
 }

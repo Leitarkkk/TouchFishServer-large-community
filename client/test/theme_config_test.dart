@@ -37,6 +37,17 @@ void main() {
       expect(TfThemeConfig.builtIn.motion.lottie, isNull);
     });
 
+    test('counts Unicode scalars like the server and ignores broken text', () {
+      final brand = '🐟' * 40;
+      final config = TfThemeConfig.fromJson({
+        'brand': {'app_name': brand},
+        'welcome': {'title': 'bad\ud800', 'button_text': '🐟' * 33},
+      });
+      expect(config.brand.appName, brand);
+      expect(config.welcome.title, isEmpty);
+      expect(config.welcome.buttonText, isEmpty);
+    });
+
     test('missing fields fall back to defaults', () {
       final config = TfThemeConfig.fromJson(const {
         'brand': {'app_name': 'FishHub'},

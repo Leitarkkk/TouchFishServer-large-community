@@ -50,7 +50,10 @@ String tfCanonicalThemeEditorErrorField(String field) {
 /// 管理端主题编辑器（TOU-38）：预设、主色、圆角、文案、背景图、Lottie、
 /// 实时预览；上传复用现有文件服务；错误定位到具体字段。
 class ThemeEditorScreen extends StatefulWidget {
-  const ThemeEditorScreen({super.key});
+  const ThemeEditorScreen({super.key, this.auth, this.api});
+
+  final AuthState? auth;
+  final TfApiClient? api;
 
   @override
   State<ThemeEditorScreen> createState() => _ThemeEditorScreenState();
@@ -72,17 +75,22 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
   int _cornerRadius = 20;
   TfMotionMode _motionMode = TfMotionMode.full;
   Map<String, dynamic>? _lottie;
-  int _version = 1;
+  int _version = 0;
   bool _isLoading = true;
   bool _isSaving = false;
-  bool _isUploadingImage = false;
-  bool _isUploadingLottie = false;
+  FileType? _uploading;
+  bool get _isUploadingImage => _uploading == FileType.image;
+  bool get _isUploadingLottie => _uploading == FileType.custom;
+  bool get _busy => _isSaving || _uploading != null;
   final Map<String, String> _fieldErrors = {};
 
+  AuthState get _auth => widget.auth ?? AuthState.instance;
+  TfApiClient get _api => widget.api ?? TfApiClient.instance;
+
   bool get _canManage =>
-      AuthState.instance.currentUser?.isRoot == true &&
-      AuthState.instance.uid != null &&
-      (AuthState.instance.password != null || AuthState.instance.isJwtMode);
+      _auth.currentUser?.isRoot == true &&
+      _auth.uid != null &&
+      (_auth.password != null || _auth.isJwtMode);
 
   @override
   void initState() {
@@ -107,31 +115,19 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
       if (mounted) setState(() => _isLoading = false);
       return;
     }
+    if (!_isLoading) setState(() => _isLoading = true);
     try {
-      final settings = await TfApiClient.instance.queryServerSettings(
-        AuthState.instance.uid!,
-        AuthState.instance.password ?? '',
+      final settings = await _api.queryServerSettings(
+        _auth.uid!,
+        _auth.password ?? '',
       );
-      if (!mounted) return;
-      if (settings == null) {
-        setState(() => _isLoading = false);
-        TouchFishSnackbarService.instance.show(
-          AppLocalizations.of(context)!.adminThemeLoadFailed,
-        );
-        return;
-      }
+      if (!mounted || settings == null) return;
       _applyConfigToFields(settings.theme);
-      setState(() {
-        _version = settings.themeVersion;
-        _isLoading = false;
-      });
+      _version = settings.themeVersion;
     } catch (e, stackTrace) {
       talker.error('ThemeEditorScreen._loadTheme failed', e, stackTrace);
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      TouchFishSnackbarService.instance.show(
-        AppLocalizations.of(context)!.adminThemeLoadFailed,
-      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -256,91 +252,67 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
     _onEdited(field);
   }
 
-  Future<void> _uploadBackgroundImage() async {
-    if (_isUploadingImage || !_canManage) return;
+  Future<void> _uploadAsset(FileType type) async {
+    if (_busy || !_canManage) return;
     final l10n = AppLocalizations.of(context)!;
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.image,
-      allowMultiple: false,
-      withData: true,
-    );
-    final files = result?.files;
-    if (files == null || files.isEmpty) return;
-    final file = files.first;
-    final bytes = file.bytes;
-    if (bytes == null || !mounted) return;
-
-    setState(() => _isUploadingImage = true);
+    final image = type == FileType.image;
+    setState(() => _uploading = type);
     try {
-      final hash = await FileService.instance.uploadBytes(
-        uid: AuthState.instance.uid!,
-        password: AuthState.instance.password ?? '',
-        fileName: file.name,
-        bytes: bytes,
+      final result = await FilePicker.platform.pickFiles(
+        type: type,
+        allowedExtensions: image ? null : const ['json'],
+        allowMultiple: false,
+        withData: true,
       );
-      if (!mounted) return;
-      if (hash == null || hash.isEmpty) {
+      if (!mounted || !_canManage || result == null || result.files.isEmpty) {
+        return;
+      }
+      final file = result.files.first;
+      final bytes = file.bytes;
+      if (bytes == null) {
         TouchFishSnackbarService.instance.show(l10n.adminThemeUploadFailed);
         return;
       }
-      // 存相对路径：管理员可能通过 localhost/内网地址登录，绝对 URL 对其他用户无效
-      _backgroundController.text = TfApiClient.filePathForHash(hash);
-      _onEdited('welcome.background_image_url');
+      if (image) {
+        final hash = await FileService.instance.uploadBytes(
+          uid: _auth.uid!,
+          password: _auth.password ?? '',
+          fileName: file.name,
+          bytes: bytes,
+        );
+        if (!mounted) return;
+        if (hash == null || hash.isEmpty) {
+          TouchFishSnackbarService.instance.show(l10n.adminThemeUploadFailed);
+          return;
+        }
+        // 存相对路径：管理员可能通过 localhost/内网地址登录，绝对 URL 对其他用户无效
+        _backgroundController.text = TfApiClient.filePathForHash(hash);
+        _onEdited('welcome.background_image_url');
+      } else {
+        // 大小按紧凑 JSON 计，与服务端一致。
+        final check = parseThemeLottieBytes(bytes);
+        if (!check.isValid || check.lottie == null) {
+          setState(
+            () => _fieldErrors['motion.lottie'] = l10n.adminThemeLottieInvalid,
+          );
+          TouchFishSnackbarService.instance.show(l10n.adminThemeLottieInvalid);
+          return;
+        }
+        _lottie = check.lottie;
+        _onEdited('motion.lottie');
+      }
       TouchFishSnackbarService.instance.show(l10n.adminThemeUploadSuccess);
     } catch (e, stackTrace) {
-      talker.error('ThemeEditorScreen image upload failed', e, stackTrace);
+      talker.error('ThemeEditorScreen asset upload failed', e, stackTrace);
       if (!mounted) return;
       TouchFishSnackbarService.instance.show(l10n.adminThemeUploadFailed);
     } finally {
-      if (mounted) setState(() => _isUploadingImage = false);
-    }
-  }
-
-  Future<void> _uploadLottie() async {
-    if (_isUploadingLottie || !_canManage) return;
-    final l10n = AppLocalizations.of(context)!;
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
-      allowMultiple: false,
-      withData: true,
-    );
-    final files = result?.files;
-    if (files == null || files.isEmpty) return;
-    final file = files.first;
-    final bytes = file.bytes;
-    if (bytes == null || !mounted) return;
-
-    setState(() => _isUploadingLottie = true);
-    try {
-      // 大小以解析后的紧凑 JSON 计（与服务端一致），不按缩进后的原始字节数提前拒绝
-      final check = parseThemeLottieBytes(bytes);
-      if (!check.isValid || check.lottie == null) {
-        setState(
-          () => _fieldErrors['motion.lottie'] = l10n.adminThemeLottieInvalid,
-        );
-        TouchFishSnackbarService.instance.show(l10n.adminThemeLottieInvalid);
-        return;
-      }
-      setState(() {
-        _lottie = check.lottie;
-        _fieldErrors.remove('motion.lottie');
-      });
-      TouchFishSnackbarService.instance.show(l10n.adminThemeUploadSuccess);
-    } catch (e, stackTrace) {
-      talker.error('ThemeEditorScreen lottie upload failed', e, stackTrace);
-      if (!mounted) return;
-      setState(
-        () => _fieldErrors['motion.lottie'] = l10n.adminThemeLottieInvalid,
-      );
-      TouchFishSnackbarService.instance.show(l10n.adminThemeLottieInvalid);
-    } finally {
-      if (mounted) setState(() => _isUploadingLottie = false);
+      if (mounted) setState(() => _uploading = null);
     }
   }
 
   Future<void> _save() async {
-    if (!_canManage || _isSaving) return;
+    if (!_canManage || _busy || _version <= 0) return;
     final l10n = AppLocalizations.of(context)!;
     final draft = _composeDraft();
     final invalidField = _validateDraft(draft);
@@ -359,9 +331,9 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
     }
     setState(() => _isSaving = true);
     try {
-      final result = await TfApiClient.instance.updateServerTheme(
-        AuthState.instance.uid!,
-        AuthState.instance.password ?? '',
+      final result = await _api.updateServerTheme(
+        _auth.uid!,
+        _auth.password ?? '',
         draft,
       );
       if (!mounted) return;
@@ -405,6 +377,25 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
         body: Center(child: Text(l10n.adminThemeNoPermission)),
       );
     }
+    // 保存会覆盖整个主题；首次读取失败时不能用默认值覆盖服务端的数据。
+    if (_version <= 0) {
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.adminThemeEditor)),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.adminThemeLoadFailed),
+              FilledButton.icon(
+                onPressed: _loadTheme,
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.adminThemeEditor),
@@ -412,7 +403,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.icon(
-              onPressed: _isSaving ? null : _save,
+              onPressed: _busy ? null : _save,
               icon: const Icon(Icons.save_outlined),
               label: Text(l10n.adminThemeSave),
             ),
@@ -441,8 +432,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                   ),
                 ),
                 if (_fieldErrors.entries.any(
-                  (entry) =>
-                      !_themeEditorInlineErrorFields.contains(entry.key),
+                  (entry) => !_themeEditorInlineErrorFields.contains(entry.key),
                 )) ...[
                   const SizedBox(height: 8),
                   for (final entry in _fieldErrors.entries)
@@ -556,12 +546,14 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                         field: 'welcome.background_image_url',
                       ),
                       const SizedBox(height: 8),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           OutlinedButton.icon(
-                            onPressed: _isUploadingImage
+                            onPressed: _busy
                                 ? null
-                                : _uploadBackgroundImage,
+                                : () => _uploadAsset(FileType.image),
                             icon: _isUploadingImage
                                 ? const SizedBox(
                                     width: 16,
@@ -577,7 +569,6 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                                   : l10n.adminThemeUploadImage,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           TextButton(
                             onPressed: _backgroundController.text.isEmpty
                                 ? null
@@ -720,12 +711,14 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                         ),
                       ],
                       const SizedBox(height: 8),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           OutlinedButton.icon(
-                            onPressed: _isUploadingLottie
+                            onPressed: _busy
                                 ? null
-                                : _uploadLottie,
+                                : () => _uploadAsset(FileType.custom),
                             icon: _isUploadingLottie
                                 ? const SizedBox(
                                     width: 16,
@@ -741,7 +734,6 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                                   : l10n.adminThemeUploadLottie,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           TextButton(
                             onPressed: _lottie == null
                                 ? null
@@ -762,7 +754,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: FilledButton.icon(
-                    onPressed: _isSaving ? null : _save,
+                    onPressed: _busy ? null : _save,
                     icon: const Icon(Icons.save_outlined),
                     label: Text(l10n.adminThemeSave),
                   ),

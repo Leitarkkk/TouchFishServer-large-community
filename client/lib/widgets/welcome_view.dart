@@ -6,6 +6,12 @@ import '../models/theme_config.dart';
 import '../services/api/tf_api_client.dart';
 import '../theme/theme_mapper.dart';
 
+// 主色可任意配置，按钮有 onPrimary，直接画在页面上的文字则需另行检查。
+Color _welcomeAccent(ColorScheme scheme) =>
+    tfContrastRatio(scheme.primary, scheme.surface) >= 4.5
+        ? scheme.primary
+        : scheme.onSurface;
+
 /// 欢迎页内容视图：hero / split / minimal 三种布局（TOU-36），
 /// 同时被启动欢迎页和管理端主题编辑器实时预览复用。
 class ThemeWelcomeView extends StatelessWidget {
@@ -113,7 +119,7 @@ class ThemeWelcomeView extends StatelessWidget {
                 title,
                 style: Theme.of(context).textTheme.displayMedium?.copyWith(
                   fontWeight: FontWeight.bold,
-                  color: colorScheme.primary,
+                  color: _welcomeAccent(colorScheme),
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -175,7 +181,7 @@ class ThemeWelcomeView extends StatelessWidget {
           title,
           style: Theme.of(context).textTheme.headlineLarge?.copyWith(
             fontWeight: FontWeight.bold,
-            color: colorScheme.primary,
+            color: _welcomeAccent(colorScheme),
           ),
         ),
         const SizedBox(height: 12),
@@ -258,7 +264,7 @@ class ThemeWelcomeView extends StatelessWidget {
                 title,
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                   fontWeight: FontWeight.bold,
-                  color: colorScheme.primary,
+                  color: _welcomeAccent(colorScheme),
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -270,6 +276,16 @@ class ThemeWelcomeView extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
+              if (config.welcome.description.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  config.welcome.description,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
               const SizedBox(height: 32),
               _buildStartButton(context, buttonText, compact: true),
             ],
@@ -535,12 +551,9 @@ class _ThemedNetworkImageState extends State<_ThemedNetworkImage> {
   }
 
   Future<String> _resolveUrl() async {
-    final url = widget.url;
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return url;
-    }
+    final url = widget.url.trim();
     var base = widget.baseUrl;
-    if (base == null || base.isEmpty) {
+    if (url.startsWith('/') && (base == null || base.isEmpty)) {
       try {
         base = await TfApiClient.instance.getBaseUrl();
       } catch (_) {
