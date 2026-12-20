@@ -93,6 +93,8 @@ def test_only_root_may_manage(h, root):
 @pytest.mark.parametrize("body", [
     {"max_uses": 0}, {"max_uses": "3"}, {"max_uses": True}, {"max_uses": 10 ** 9},
     {"expires_in_seconds": -5}, {"expires_in_seconds": "x"},
+    {"expires_in_seconds": 10 ** 400}, {"expires_at": 10 ** 400},
+    {"expires_in_seconds": 1e-20},
     {"expires_in_seconds": float("nan")}, {"expires_in_seconds": float("inf")},
     {"expires_at": 1}, {"expires_at": float("nan")}, {"expires_at": float("inf")},
     {"expires_in_seconds": 60, "expires_at": time.time() + 120},

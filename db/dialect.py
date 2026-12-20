@@ -189,11 +189,14 @@ class SQLDialect(ABC):
     line_comment_requires_space = False
     backslash_escape_strings = False
 
-    def _placeholderize(self, sql: str) -> str:
-        """Replace ? with the dialect's placeholder character.!
-        """
+    _real_type = re.compile(r'\b(?:TEXT\s+)?REAL\b', re.IGNORECASE)
+
+    def _placeholderize(self, sql: str, *, real_type=None) -> str:
+        """Translate placeholders and REAL column types outside quotes/comments."""
         if self.placeholder == "?":
             return sql
+        if not re.match(r'\s*(?:CREATE|ALTER)\s+TABLE\b', sql, re.IGNORECASE):
+            real_type = None
         result = []
         quote = None
         in_block_comment = False
@@ -258,6 +261,12 @@ class SQLDialect(ABC):
                 result.append(char)
                 index += 1
                 continue
+            if real_type and char in "rRtT":
+                match = self._real_type.match(sql, index)
+                if match:
+                    result.append(real_type)
+                    index = match.end()
+                    continue
             result.append(self.placeholder if char == "?" else char)
             index += 1
         return "".join(result)
@@ -397,7 +406,8 @@ class MySQLDialect(SQLDialect):
     def translate_sql(self, sql: str) -> str:
         # Escape before scanning placeholders so the closing quote stays visible.
         sql = sql.replace("ESCAPE '\\'", "ESCAPE '\\\\'")
-        sql = self._placeholderize(sql)
+        # MySQL REAL_AS_FLOAT would truncate Unix timestamps to 4 bytes.
+        sql = self._placeholderize(sql, real_type="DOUBLE")
         sql = self._translate_keyed_text_columns(sql)
 
         # Strip DEFAULT from TEXT columns (MySQL doesn't allow defaults on TEXT/BLOB)
@@ -451,11 +461,6 @@ class MySQLDialect(SQLDialect):
 
         # DDL: strip COLLATE NOCASE (MySQL default collation is case-insensitive)
         sql = re.sub(r'\s+COLLATE\s+NOCASE\b', '', sql, flags=re.IGNORECASE)
-
-        # Fix typo TEXT REAL → REAL, then explicitly bind REAL to 8-byte DOUBLE
-        # so MySQL REAL_AS_FLOAT mode never truncates Unix timestamps to 4-byte float.
-        sql = re.sub(r'\bTEXT\s+REAL\b', 'REAL', sql, flags=re.IGNORECASE)
-        sql = re.sub(r'\bREAL\b', 'DOUBLE', sql, flags=re.IGNORECASE)
 
         # CREATE [UNIQUE] INDEX IF NOT EXISTS → strip IF NOT EXISTS (MySQL < 8.0.29)
         sql = re.sub(
@@ -767,7 +772,8 @@ class PostgreSQLDialect(SQLDialect):
         return cursor.fetchone()[0]
 
     def translate_sql(self, sql: str) -> str:
-        sql = self._placeholderize(sql)
+        # PostgreSQL REAL is single precision; keep 8-byte timestamps.
+        sql = self._placeholderize(sql, real_type="DOUBLE PRECISION")
 
         # INSERT OR REPLACE → INSERT ... ON CONFLICT (pk) DO UPDATE ...
         sql = self._insert_or_replace_pg(sql)
@@ -803,12 +809,6 @@ class PostgreSQLDialect(SQLDialect):
 
         # DDL: strip remaining COLLATE NOCASE (column definitions, constraints)
         sql = re.sub(r'\s+COLLATE\s+NOCASE\b', '', sql, flags=re.IGNORECASE)
-
-        # Fix typo TEXT REAL → REAL
-        sql = re.sub(r'\bTEXT\s+REAL\b', 'REAL', sql, flags=re.IGNORECASE)
-
-        # REAL in PG is 4-byte single-precision; upgrade to DOUBLE PRECISION (8-byte)
-        sql = re.sub(r'\bREAL\b', 'DOUBLE PRECISION', sql, flags=re.IGNORECASE)
 
         # BOOLEAN → BOOLEAN (PG has native boolean, but lowercase)
         # PG supports BOOLEAN keyword
