@@ -4455,6 +4455,60 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ticketReport => '举报';
 
   @override
+  String get reportMessage => '举报消息';
+
+  @override
+  String get reportUser => '举报用户';
+
+  @override
+  String get reportPost => '举报帖子';
+
+  @override
+  String get reportDetails => '补充说明（可选）';
+
+  @override
+  String get reportDefaultReason => '内容或行为不当';
+
+  @override
+  String get reportSubmitted => '举报已提交';
+
+  @override
+  String get reportMine => '我的举报';
+
+  @override
+  String get reportEmpty => '暂无举报记录';
+
+  @override
+  String get reportPending => '待审核';
+
+  @override
+  String get reportDismissed => '未采纳';
+
+  @override
+  String get reportMore => '加载更早的举报';
+
+  @override
+  String get reportLoadFailed => '举报记录加载失败';
+
+  @override
+  String get reportQueue => '举报审核';
+
+  @override
+  String get reportManual => '转人工审核';
+
+  @override
+  String get reportDismiss => '不予采纳';
+
+  @override
+  String get reportAudit => '导出处置审计日志';
+
+  @override
+  String get reportAuditUser => '被处置用户 UID（可选）';
+
+  @override
+  String get reportAuditLimit => '记录过多，请缩小范围。';
+
+  @override
   String get ticketReportDesc => '举报违规内容或用户';
 
   @override

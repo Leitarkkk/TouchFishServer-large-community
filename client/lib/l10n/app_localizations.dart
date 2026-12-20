@@ -8548,6 +8548,114 @@ abstract class AppLocalizations {
   /// **'Report'**
   String get ticketReport;
 
+  /// No description provided for @reportMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Report message'**
+  String get reportMessage;
+
+  /// No description provided for @reportUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Report user'**
+  String get reportUser;
+
+  /// No description provided for @reportPost.
+  ///
+  /// In en, this message translates to:
+  /// **'Report post'**
+  String get reportPost;
+
+  /// No description provided for @reportDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Details (optional)'**
+  String get reportDetails;
+
+  /// No description provided for @reportDefaultReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Inappropriate content or behavior'**
+  String get reportDefaultReason;
+
+  /// No description provided for @reportSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Report submitted'**
+  String get reportSubmitted;
+
+  /// No description provided for @reportMine.
+  ///
+  /// In en, this message translates to:
+  /// **'My reports'**
+  String get reportMine;
+
+  /// No description provided for @reportEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No reports yet'**
+  String get reportEmpty;
+
+  /// No description provided for @reportPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending review'**
+  String get reportPending;
+
+  /// No description provided for @reportDismissed.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismissed'**
+  String get reportDismissed;
+
+  /// No description provided for @reportMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load older reports'**
+  String get reportMore;
+
+  /// No description provided for @reportLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load reports'**
+  String get reportLoadFailed;
+
+  /// No description provided for @reportQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'Report queue'**
+  String get reportQueue;
+
+  /// No description provided for @reportManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual review'**
+  String get reportManual;
+
+  /// No description provided for @reportDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get reportDismiss;
+
+  /// No description provided for @reportAudit.
+  ///
+  /// In en, this message translates to:
+  /// **'Export audit log'**
+  String get reportAudit;
+
+  /// No description provided for @reportAuditUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Target UID (optional)'**
+  String get reportAuditUser;
+
+  /// No description provided for @reportAuditLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many records. Narrow the filter.'**
+  String get reportAuditLimit;
+
   /// No description provided for @ticketReportDesc.
   ///
   /// In en, this message translates to:

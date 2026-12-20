@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_localizations.dart';
 import '../models/forum_model.dart';
-import '../models/support_ticket.dart';
 import '../models/user_profile.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/forum_data_bus.dart';
@@ -14,7 +13,7 @@ import 'account/profile_picture.dart';
 import 'forum_attachments.dart';
 import 'markdown_renderer.dart';
 import 'sticker_text_renderer.dart';
-import 'support/ticket_compose_sheet.dart';
+import 'reports.dart';
 
 /// 贴纸渲染
 final _stickerTestPatternFd = RegExp(r':[A-Za-z0-9_]+\+[A-Za-z0-9_-]+:');
@@ -397,13 +396,13 @@ class _ForumPostCardState extends State<ForumPostCard> {
         if (!context.mounted) return;
         TouchFishSnackbarService.instance.show(l10n.forumCopied);
       case _PostMenuAction.report:
-        await showTicketComposeSheet(
-          context,
-          type: TicketType.report,
-          targetType: 'post',
-          targetId: '${widget.post.forumId}:${widget.post.id}',
-          initialTitle: l10n.ticketReport,
-        );
+        final fid = int.tryParse(post.forumId);
+        final pid = int.tryParse(post.id);
+        if (fid == null || pid == null) {
+          TouchFishSnackbarService.instance.showError(l10n.ticketSubmitFailed);
+          return;
+        }
+        await showReport(context, ReportTarget.post(pid, fid));
       case _PostMenuAction.delete:
         widget.onDelete?.call();
     }

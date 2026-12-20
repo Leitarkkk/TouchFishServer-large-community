@@ -4449,6 +4449,60 @@ class AppLocalizationsOch extends AppLocalizations {
   String get ticketReport => '糾舉';
 
   @override
+  String get reportMessage => '糾舉訊息';
+
+  @override
+  String get reportUser => '糾舉此人';
+
+  @override
+  String get reportPost => '糾舉此文';
+
+  @override
+  String get reportDetails => '詳情（可略）';
+
+  @override
+  String get reportDefaultReason => '言行失當';
+
+  @override
+  String get reportSubmitted => '已呈糾舉';
+
+  @override
+  String get reportMine => '吾之糾舉';
+
+  @override
+  String get reportEmpty => '尚無糾舉';
+
+  @override
+  String get reportPending => '待審';
+
+  @override
+  String get reportDismissed => '未納';
+
+  @override
+  String get reportMore => '覽舊舉';
+
+  @override
+  String get reportLoadFailed => '未得糾舉之錄';
+
+  @override
+  String get reportQueue => '審舉';
+
+  @override
+  String get reportManual => '待人審';
+
+  @override
+  String get reportDismiss => '不納';
+
+  @override
+  String get reportAudit => '匯出審處之錄';
+
+  @override
+  String get reportAuditUser => '所處者 UID（可略）';
+
+  @override
+  String get reportAuditLimit => '所錄過繁，請縮其限。';
+
+  @override
   String get ticketReportDesc => '糾舉違規之內容或人';
 
   @override

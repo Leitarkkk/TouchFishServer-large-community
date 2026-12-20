@@ -9,6 +9,7 @@ import '../services/ticket_inbox_service.dart';
 import '../services/snackbar_service.dart';
 import '../utils/wide_screen_helper.dart';
 import '../widgets/admin_ui.dart';
+import '../widgets/reports.dart';
 import 'admin_file_management_screen.dart';
 
 class AdminScreen extends StatefulWidget {
@@ -245,6 +246,19 @@ class _AdminScreenState extends State<AdminScreen> {
                         onTap: _openPendingForums,
                         trailing: _PendingForumCountBadge(
                           count: _pendingForumCount,
+                        ),
+                      ),
+                    ),
+                    card(
+                      _buildAdminActionCard(
+                        context,
+                        icon: Icons.flag_outlined,
+                        title: l10n.reportQueue,
+                        description: l10n.ticketReportDesc,
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => const ReportList(admin: true),
+                          ),
                         ),
                       ),
                     ),

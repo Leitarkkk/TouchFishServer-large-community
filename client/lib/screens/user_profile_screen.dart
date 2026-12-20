@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/reports.dart';
 import '../theme/tokens.dart';
 import '../models/user_profile.dart';
 import '../widgets/markdown_renderer.dart';
@@ -315,6 +316,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   TouchFishSnackbarService.instance.show('Share ${profile.username}');
                 },
               ),
+              if (AuthState.instance.uid?.toString() != profile.uid)
+                IconButton(
+                  tooltip: l10n.reportUser,
+                  icon: const Icon(Icons.flag_outlined),
+                  onPressed: () => showReport(
+                    context,
+                    ReportTarget.user(int.parse(widget.userId)),
+                  ),
+                ),
               if (AuthState.instance.uid?.toString() != profile.uid)
                 PopupMenuButton<String>(
                   onSelected: (value) {

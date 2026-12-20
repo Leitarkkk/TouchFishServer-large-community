@@ -52,11 +52,33 @@ void main() {
         isEssence: false,
       );
 
+  testWidgets('only a live server message opens a targeted report', (
+    tester,
+  ) async {
+    final context = await pumpContext(tester);
+    final action = actionsFor(
+      context,
+      message(deleted: false),
+    ).singleWhere((a) => a.label == 'Report');
+    action.onInvoke();
+    await tester.pumpAndSettle();
+    expect(find.text('Report message #1'), findsOneWidget);
+    expect(find.text('Submit'), findsOneWidget);
+    expect(
+      actionsFor(
+        context,
+        message(deleted: true),
+      ).where((a) => a.label == 'Report'),
+      isEmpty,
+    );
+  });
+
   testWidgets('a normal message can be copied', (tester) async {
     final context = await pumpContext(tester);
-    final kinds = actionsFor(context, message(deleted: false))
-        .map((a) => a.kind)
-        .toList();
+    final kinds = actionsFor(
+      context,
+      message(deleted: false),
+    ).map((a) => a.kind).toList();
 
     expect(kinds, contains(MessageActionKind.copy));
   });
@@ -67,10 +89,7 @@ void main() {
     final context = await pumpContext(tester);
     final actions = actionsFor(context, message(deleted: true));
 
-    expect(
-      actions.map((a) => a.kind),
-      isNot(contains(MessageActionKind.copy)),
-    );
+    expect(actions.map((a) => a.kind), isNot(contains(MessageActionKind.copy)));
     // 没有任何动作时调用方不该再弹菜单，这里保证判断依据是空列表。
     expect(actions, isEmpty);
   });

@@ -4667,6 +4667,60 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ticketReport => 'Report';
 
   @override
+  String get reportMessage => 'Report message';
+
+  @override
+  String get reportUser => 'Report user';
+
+  @override
+  String get reportPost => 'Report post';
+
+  @override
+  String get reportDetails => 'Details (optional)';
+
+  @override
+  String get reportDefaultReason => 'Inappropriate content or behavior';
+
+  @override
+  String get reportSubmitted => 'Report submitted';
+
+  @override
+  String get reportMine => 'My reports';
+
+  @override
+  String get reportEmpty => 'No reports yet';
+
+  @override
+  String get reportPending => 'Pending review';
+
+  @override
+  String get reportDismissed => 'Dismissed';
+
+  @override
+  String get reportMore => 'Load older reports';
+
+  @override
+  String get reportLoadFailed => 'Could not load reports';
+
+  @override
+  String get reportQueue => 'Report queue';
+
+  @override
+  String get reportManual => 'Manual review';
+
+  @override
+  String get reportDismiss => 'Dismiss';
+
+  @override
+  String get reportAudit => 'Export audit log';
+
+  @override
+  String get reportAuditUser => 'Target UID (optional)';
+
+  @override
+  String get reportAuditLimit => 'Too many records. Narrow the filter.';
+
+  @override
   String get ticketReportDesc => 'Report abusive content or users';
 
   @override
