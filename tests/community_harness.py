@@ -67,6 +67,7 @@ class Harness:
             raise
 
     def _build(self):
+        self.contact = SimpleNamespace(refresh_config=lambda: None)
         return web.main(
             self.port_api, self.port_tcp, self.pub_pem, self.private_key, None,
             self.users, self.forum, self.files, self.notifications,
