@@ -15,6 +15,7 @@
 - [auth.md](auth.md) 账号相关 API
 - [forum.md](forum.md) 论坛相关 API
 - [info.md](info.md) 服务器信息 API
+- [directory.md](directory.md) 独立社区目录：按码解析、公开列表、签名与信任绑定（[自托管](../directory.md)）
 - [file.md](file.md) 文件存储 API
 - [friend.md](friend.md) 好友相关 API
 - [group.md](group.md) 群聊相关 API

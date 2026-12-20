@@ -1,0 +1,16 @@
+{
+  "directory_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "signed_utf8": "touchfish/directory/v1\n{\"api_min_version\":5,\"base_url\":\"https://fish.example:7443\",\"code\":\"7KE2R5H9XF\",\"icon\":\"https://fish.example/icon.png\",\"issued_at\":1800000000,\"name\":\"摸鱼 \\\"北海\\\" 🐠\",\"public_key\":\"-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwVV/v82ojoSnIBHB25dl\\noqBNhVSCO92fBOKVbIwsVuV4qdUKmCA8eXVuRIDmqz5Eg3ZyDDxAK5XyPTGlN9nj\\nAdROozn6ab9YeHmn26M2EC3TRT27bKY23fzxRC7jl4N9PM3LfZ0U3AqNdGwYzv7W\\n24ty0ja8jECs2YgEcm902a8eFR6UMuNTpLW2RIhvzhNDgiNBq3nG2l5DRkgvTPN3\\nV6FgBYEOXzNj/6nSNitXpTX7L4BbjW6na2hUeMqw0mLai01MV6qZnG0FjWqfSamF\\n6oV+4ZrV1bkakwU857tmkqlCjbwgmt6pj/G74lxuk5X2WSt1SOm3WgWiHK9MfIbY\\njQIDAQAB\\n-----END PUBLIC KEY-----\\n\"}",
+  "record": {
+    "code": "7KE2R5H9XF",
+    "name": "摸鱼 \"北海\" 🐠",
+    "icon": "https://fish.example/icon.png",
+    "base_url": "https://fish.example:7443",
+    "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwVV/v82ojoSnIBHB25dl\noqBNhVSCO92fBOKVbIwsVuV4qdUKmCA8eXVuRIDmqz5Eg3ZyDDxAK5XyPTGlN9nj\nAdROozn6ab9YeHmn26M2EC3TRT27bKY23fzxRC7jl4N9PM3LfZ0U3AqNdGwYzv7W\n24ty0ja8jECs2YgEcm902a8eFR6UMuNTpLW2RIhvzhNDgiNBq3nG2l5DRkgvTPN3\nV6FgBYEOXzNj/6nSNitXpTX7L4BbjW6na2hUeMqw0mLai01MV6qZnG0FjWqfSamF\n6oV+4ZrV1bkakwU857tmkqlCjbwgmt6pj/G74lxuk5X2WSt1SOm3WgWiHK9MfIbY\njQIDAQAB\n-----END PUBLIC KEY-----\n",
+    "api_min_version": 5,
+    "issued_at": 1800000000,
+    "signature": "mz1NYOyJTvC0J5IChIECq3a7gJpLB9P8jBdv19PBqyA2/aNUfaLt2VnkxHjtD008+3clYUOct9pR2eTnBo+EAg=="
+  },
+  "rotated_directory_key": "cSZR9FC6BbY4mLme9fe6RWMujiUn9/cVzWcexAJMxR4=",
+  "rotated_signature": "fif7GrwpaHyDcmIK0ca7gLbvwZwvUd/Ivmplx1+WfT1z1rtBybEcUjFjjPUig+WC4VCBcLsknqRvh3Gl6alACA=="
+}

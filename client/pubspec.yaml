@@ -105,6 +105,7 @@ dependencies:
   flutter_webrtc: ^1.6.1
   dio: ^5.7.0
   crypto: ^3.0.6
+  cryptography: ^2.9.0
   record: ^6.2.1
   waveform_flutter: ^1.2.0
   desktop_multi_window: ^0.3.1
