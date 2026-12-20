@@ -1896,6 +1896,47 @@ class TfApiClient {
     }
   }
 
+  Future<Map<String, dynamic>?> startAiSummary(
+    int uid,
+    String? password,
+    int gid,
+    int days,
+  ) async {
+    final result = await secretPost(
+      '/admin/ai/summary',
+      {'gid': gid, 'days': days},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
+  }
+
+  Future<Map<String, dynamic>?> pollAiSummary(
+    int uid,
+    String? password,
+    String jobId,
+  ) async {
+    final baseUrl = await getBaseUrl();
+    if (isJwtAuthActive && Uri.parse(baseUrl).scheme == 'https') {
+      final response = await _getRequest(
+        '$baseUrl/admin/ai/summary/${Uri.encodeComponent(jobId)}',
+        headers: {'Authorization': 'Bearer $_authToken'},
+      );
+      // Retry via secretPost for session refresh and TLS-terminating proxies.
+      if (response.statusCode != 401 && response.statusCode != 403) {
+        return _parseJsonMap(utf8.decode(response.bodyBytes));
+      }
+    }
+    // Never send credentials in a query string or a plaintext HTTP header.
+    final result = await secretPost(
+      '/admin/ai/summary/status',
+      {'job_id': jobId},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
+  }
+
   Future<TfServerConfig?> queryServerSettings(int uid, String? password) async {
     final result = await secretPost(
       '/auth/server_settings/query',

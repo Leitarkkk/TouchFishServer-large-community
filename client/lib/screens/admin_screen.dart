@@ -290,6 +290,15 @@ class _AdminScreenState extends State<AdminScreen> {
                     card(
                       _buildAdminActionCard(
                         context,
+                        icon: Icons.auto_awesome_outlined,
+                        title: l10n.adminSummary,
+                        description: l10n.adminSummaryDescription,
+                        onTap: () => context.push(AppRoutes.adminSummary),
+                      ),
+                    ),
+                    card(
+                      _buildAdminActionCard(
+                        context,
                         icon: Icons.folder_outlined,
                         title: l10n.adminFileManagement,
                         description: l10n.adminFileManagementDescription,

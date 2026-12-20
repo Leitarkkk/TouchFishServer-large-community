@@ -6479,6 +6479,71 @@ class AppLocalizationsOch extends AppLocalizations {
   String get labelColon => '：';
 
   @override
+  String get adminSummary => '群談綜要';
+
+  @override
+  String get adminSummaryDescription => '覽群中所議、所疑與所憂。';
+
+  @override
+  String get adminSummaryPrivacy => '作綜要將傳群中之言於此服所設之智算者。其言宜核而後行。';
+
+  @override
+  String get adminSummaryDay => '一日';
+
+  @override
+  String get adminSummaryWeek => '七日';
+
+  @override
+  String get adminSummaryMonth => '三十日';
+
+  @override
+  String get adminSummaryGenerate => '作綜要';
+
+  @override
+  String get adminSummaryInvalidGroup => '請正書群號。';
+
+  @override
+  String get adminSummaryQueued => '待次';
+
+  @override
+  String get adminSummaryRunning => '方輯其要…';
+
+  @override
+  String get adminSummaryDisabled => '此服未啟智算綜要。';
+
+  @override
+  String get adminSummaryQuota => '此服今日綜要之額已盡。';
+
+  @override
+  String get adminSummaryFailed => '綜要未成，請稍後再試。';
+
+  @override
+  String get adminSummaryEmpty => '此期未有文字之訊。';
+
+  @override
+  String get adminSummaryCached => '沿用近時所作';
+
+  @override
+  String adminSummaryCount(int count) {
+    return '已閱 $count 訊';
+  }
+
+  @override
+  String get adminSummaryTopics => '所議';
+
+  @override
+  String get adminSummaryQuestions => '所疑';
+
+  @override
+  String get adminSummarySentiment => '群情';
+
+  @override
+  String get adminSummaryRisks => '所憂';
+
+  @override
+  String get adminSummarySuggestions => '所薦';
+
+  @override
   String get adminThemeEditor => '主題與歡迎頁';
 
   @override

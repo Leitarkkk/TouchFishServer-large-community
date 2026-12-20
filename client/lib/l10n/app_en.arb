@@ -2655,6 +2655,34 @@
     }
   },
   "labelColon": ": ",
+  "adminSummary": "Group summary",
+  "adminSummaryDescription": "Review topics, open questions and risks in a group conversation.",
+  "adminSummaryPrivacy": "Generating a summary sends group messages to the AI provider configured by your server. Check the result before acting on it.",
+  "adminSummaryDay": "24 hours",
+  "adminSummaryWeek": "7 days",
+  "adminSummaryMonth": "30 days",
+  "adminSummaryGenerate": "Generate summary",
+  "adminSummaryInvalidGroup": "Enter a valid group ID.",
+  "adminSummaryQueued": "Queued",
+  "adminSummaryRunning": "Summarizing…",
+  "adminSummaryDisabled": "AI summaries are disabled on this server.",
+  "adminSummaryQuota": "The server has reached its daily summary limit.",
+  "adminSummaryFailed": "Could not generate the summary. Try again later.",
+  "adminSummaryEmpty": "No text messages in this period.",
+  "adminSummaryCached": "Reused a recent task",
+  "adminSummaryCount": "Messages analyzed: {count}",
+  "adminSummaryTopics": "Topics",
+  "adminSummaryQuestions": "Questions",
+  "adminSummarySentiment": "Sentiment",
+  "adminSummaryRisks": "Risks",
+  "adminSummarySuggestions": "Suggestions",
+  "@adminSummaryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "adminThemeEditor": "Theme & Welcome",
   "adminThemeEditorDescription": "Customize brand colors, welcome layouts, copy, background and Lottie animation",
   "adminThemePresets": "Presets",

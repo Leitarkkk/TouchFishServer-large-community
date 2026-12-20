@@ -6840,6 +6840,76 @@ class AppLocalizationsEn extends AppLocalizations {
   String get labelColon => ': ';
 
   @override
+  String get adminSummary => 'Group summary';
+
+  @override
+  String get adminSummaryDescription =>
+      'Review topics, open questions and risks in a group conversation.';
+
+  @override
+  String get adminSummaryPrivacy =>
+      'Generating a summary sends group messages to the AI provider configured by your server. Check the result before acting on it.';
+
+  @override
+  String get adminSummaryDay => '24 hours';
+
+  @override
+  String get adminSummaryWeek => '7 days';
+
+  @override
+  String get adminSummaryMonth => '30 days';
+
+  @override
+  String get adminSummaryGenerate => 'Generate summary';
+
+  @override
+  String get adminSummaryInvalidGroup => 'Enter a valid group ID.';
+
+  @override
+  String get adminSummaryQueued => 'Queued';
+
+  @override
+  String get adminSummaryRunning => 'Summarizing…';
+
+  @override
+  String get adminSummaryDisabled =>
+      'AI summaries are disabled on this server.';
+
+  @override
+  String get adminSummaryQuota =>
+      'The server has reached its daily summary limit.';
+
+  @override
+  String get adminSummaryFailed =>
+      'Could not generate the summary. Try again later.';
+
+  @override
+  String get adminSummaryEmpty => 'No text messages in this period.';
+
+  @override
+  String get adminSummaryCached => 'Reused a recent task';
+
+  @override
+  String adminSummaryCount(int count) {
+    return 'Messages analyzed: $count';
+  }
+
+  @override
+  String get adminSummaryTopics => 'Topics';
+
+  @override
+  String get adminSummaryQuestions => 'Questions';
+
+  @override
+  String get adminSummarySentiment => 'Sentiment';
+
+  @override
+  String get adminSummaryRisks => 'Risks';
+
+  @override
+  String get adminSummarySuggestions => 'Suggestions';
+
+  @override
   String get adminThemeEditor => 'Theme & Welcome';
 
   @override

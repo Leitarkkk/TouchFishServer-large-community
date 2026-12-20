@@ -12436,6 +12436,132 @@ abstract class AppLocalizations {
   /// **': '**
   String get labelColon;
 
+  /// No description provided for @adminSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Group summary'**
+  String get adminSummary;
+
+  /// No description provided for @adminSummaryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Review topics, open questions and risks in a group conversation.'**
+  String get adminSummaryDescription;
+
+  /// No description provided for @adminSummaryPrivacy.
+  ///
+  /// In en, this message translates to:
+  /// **'Generating a summary sends group messages to the AI provider configured by your server. Check the result before acting on it.'**
+  String get adminSummaryPrivacy;
+
+  /// No description provided for @adminSummaryDay.
+  ///
+  /// In en, this message translates to:
+  /// **'24 hours'**
+  String get adminSummaryDay;
+
+  /// No description provided for @adminSummaryWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get adminSummaryWeek;
+
+  /// No description provided for @adminSummaryMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'30 days'**
+  String get adminSummaryMonth;
+
+  /// No description provided for @adminSummaryGenerate.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate summary'**
+  String get adminSummaryGenerate;
+
+  /// No description provided for @adminSummaryInvalidGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid group ID.'**
+  String get adminSummaryInvalidGroup;
+
+  /// No description provided for @adminSummaryQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get adminSummaryQueued;
+
+  /// No description provided for @adminSummaryRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarizing…'**
+  String get adminSummaryRunning;
+
+  /// No description provided for @adminSummaryDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'AI summaries are disabled on this server.'**
+  String get adminSummaryDisabled;
+
+  /// No description provided for @adminSummaryQuota.
+  ///
+  /// In en, this message translates to:
+  /// **'The server has reached its daily summary limit.'**
+  String get adminSummaryQuota;
+
+  /// No description provided for @adminSummaryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not generate the summary. Try again later.'**
+  String get adminSummaryFailed;
+
+  /// No description provided for @adminSummaryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No text messages in this period.'**
+  String get adminSummaryEmpty;
+
+  /// No description provided for @adminSummaryCached.
+  ///
+  /// In en, this message translates to:
+  /// **'Reused a recent task'**
+  String get adminSummaryCached;
+
+  /// No description provided for @adminSummaryCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages analyzed: {count}'**
+  String adminSummaryCount(int count);
+
+  /// No description provided for @adminSummaryTopics.
+  ///
+  /// In en, this message translates to:
+  /// **'Topics'**
+  String get adminSummaryTopics;
+
+  /// No description provided for @adminSummaryQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Questions'**
+  String get adminSummaryQuestions;
+
+  /// No description provided for @adminSummarySentiment.
+  ///
+  /// In en, this message translates to:
+  /// **'Sentiment'**
+  String get adminSummarySentiment;
+
+  /// No description provided for @adminSummaryRisks.
+  ///
+  /// In en, this message translates to:
+  /// **'Risks'**
+  String get adminSummaryRisks;
+
+  /// No description provided for @adminSummarySuggestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggestions'**
+  String get adminSummarySuggestions;
+
   /// No description provided for @adminThemeEditor.
   ///
   /// In en, this message translates to:

@@ -6495,6 +6495,71 @@ class AppLocalizationsZh extends AppLocalizations {
   String get labelColon => '：';
 
   @override
+  String get adminSummary => '群聊总结';
+
+  @override
+  String get adminSummaryDescription => '查看群内讨论的话题、待解问题与风险。';
+
+  @override
+  String get adminSummaryPrivacy => '生成总结会将群消息发送至服务器配置的 AI 服务商。请核实结果后再采取行动。';
+
+  @override
+  String get adminSummaryDay => '24 小时';
+
+  @override
+  String get adminSummaryWeek => '7 天';
+
+  @override
+  String get adminSummaryMonth => '30 天';
+
+  @override
+  String get adminSummaryGenerate => '生成总结';
+
+  @override
+  String get adminSummaryInvalidGroup => '请输入有效的群号。';
+
+  @override
+  String get adminSummaryQueued => '排队中';
+
+  @override
+  String get adminSummaryRunning => '正在总结…';
+
+  @override
+  String get adminSummaryDisabled => '此服务器未启用 AI 总结。';
+
+  @override
+  String get adminSummaryQuota => '服务器今日的总结额度已用完。';
+
+  @override
+  String get adminSummaryFailed => '总结失败，请稍后重试。';
+
+  @override
+  String get adminSummaryEmpty => '此时间段内没有文字消息。';
+
+  @override
+  String get adminSummaryCached => '已复用近期任务';
+
+  @override
+  String adminSummaryCount(int count) {
+    return '已分析 $count 条消息';
+  }
+
+  @override
+  String get adminSummaryTopics => '主要话题';
+
+  @override
+  String get adminSummaryQuestions => '问题';
+
+  @override
+  String get adminSummarySentiment => '讨论氛围';
+
+  @override
+  String get adminSummaryRisks => '风险';
+
+  @override
+  String get adminSummarySuggestions => '建议';
+
+  @override
   String get adminThemeEditor => '主题与欢迎页';
 
   @override
