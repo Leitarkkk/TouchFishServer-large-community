@@ -666,11 +666,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/message/send", "/message/redirect", "/message/recall",
         "/chat/preferences/update",
         # 好友关系
-        "/friend/add_friend", "/friend/deal_ship",
+        "/friend/add_friend", "/friend/deal_ship", "/friend/answer", "/friend/questions/update",
         "/friend/block", "/friend/unblock",
         # 群
         "/group/create_group", "/group/update_settings", "/group/delete_group",
-        "/group/questions/update",
+        "/group/questions/update", "/group/join/answer",
         "/group/join", "/group/invite", "/group/invite_member",
         "/group/handle_join_request", "/group/leave", "/group/remove_member",
         "/group/add_admin", "/group/remove_admin", "/group/transfer_owner",
@@ -7243,52 +7243,6 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 })
         return json.dumps({"members": members, "settings": settings}, ensure_ascii=False)
 
-    @api("/group/join", methods=['POST'], feature=("chat", "group_chat"))
-    def join_group(req):
-        uid = req["uid"]
-        password = req["password"]
-        gid = req["gid"]
-        if not verify_user(uid, password):
-            return json.dumps({"success": False, "error": "auth_failed"})
-        user_row = get_user_row(uid)
-        if user_row is None:
-            return json.dumps({"success": False, "error": "invalid_request"})
-        user_stat = user_row[4]
-        if user_stat in _BLOCKED_STATS:
-            return json.dumps({"success": False, "error": "banned"})
-        settings = group_cursor.get_group_settings(gid)
-        if not settings:
-            return json.dumps({"success": False, "error": "not_found"})
-        if group_cursor.is_member(gid, uid):
-            return json.dumps({"success": False, "error": "conflict"})
-        max_len = read_config().get("max_request_message_length", 200)
-        request_message = str(req.get("message", "") or "").strip()
-        if max_len > 0 and len(request_message) > max_len:
-            return json.dumps({"success": False, "error": "request_message_too_long"})
-        # 加入策略
-        policy = settings["join_policy"]
-        if policy == "open":
-            succeeded = group_cursor.add_member(gid, uid)
-            if succeeded:
-                return json.dumps({"pending": False})
-            return json.dumps({"success": False, "error": "unavailable"})
-        if policy == "approval":
-            members = group_cursor.get_member_uids(gid)
-            cfg = read_config()
-            limit = cfg.get("single_group_max_people", 200)
-            if limit != -1 and len(members) >= limit:
-                return json.dumps({"success": False, "error": "conflict"})
-            joined = group_cursor.request_join(gid, uid, message=request_message)
-            rid, request_created = joined if isinstance(joined, tuple) else (joined, True)
-            if request_created:
-                reviewers = [settings["creater"]] + group_cursor.get_admin_uids(gid)
-                run_notification_side_effect("group.join.request",
-                    lambda: notify_users(reviewers, "group.join.request",
-                        "新的入群申请", "{} 申请加入群 {}。".format(format_user_display(uid), settings["groupname"]),
-                        sender=uid, meta={"gid": gid, "rid": rid, "message": request_message}))
-            return json.dumps({"rid": rid, "pending": True})
-        return json.dumps({"success": False, "error": "forbidden"})
-
     @api("/group/invite", methods=['POST'], feature=("chat", "group_chat"))
     def invite_to_group(req):
         uid = req["uid"]
@@ -8451,35 +8405,6 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             "ts": int(time.time() * 1000),
         }, ensure_ascii=False)
 
-    @api("/friend/add_friend", methods=['POST'], feature=("chat", "friend_request"))
-    def add_friend(req):
-        uid = req["uid"]
-        password = req["password"]
-        added = req["added"]
-        req_word = str(req.get("req_word", "") or "").strip()
-        if not verify_user(uid, password):
-            return json.dumps({"success": False, "error": "auth_failed"})
-        if not user_cursor.uid_query(added):
-            return json.dumps({"success": False, "error": "not_found"})
-        max_len = read_config().get("max_request_message_length", 200)
-        if max_len > 0 and len(req_word) > max_len:
-            return json.dumps({"success": False, "error": "request_message_too_long"})
-        result = user_cursor.pending_friend(uid, added, uid, message=req_word)
-        if result == 'blocked':
-            return json.dumps({"success": False, "error": "friend_blocked"})
-        if result in ('created', 'flipped'):
-            if result == 'flipped':
-                # 对方已有一条旧申请通知，翻转后它不再可处理，先清掉再发新的
-                try:
-                    notification_cursor.delete_events_by_sender(added, "friend.request", uid)
-                except Exception as e:
-                    print("[WARN] add_friend 清理旧申请通知失败: {}".format(e))
-            notify_user(added, "friend.request", "新的好友申请",
-                        "{} 请求添加你为好友。".format(format_user_display(uid)),
-                        sender=uid, meta={"message": req_word})
-        # 'updated' 不重发通知；'created'/'flipped' 返回成功；None（已是好友）返回失败
-        return bool_res()[result is not None]
-
     @api("/friend/requests", methods=['POST'])
     def friend_requests(req):
         """查看发给当前用户的待处理好友申请（含最新留言）"""
@@ -8674,7 +8599,10 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 print("[WARN] deal_ship 清理 friend.request 通知失败: {}".format(e))
         return bool_res()[succeeded]
     
-    request_challenges.register(api, group_cursor, jwt_secret, verify_user)
+    request_challenges.register(
+        api, group_cursor, jwt_secret, verify_user, get_user_row, read_config,
+        notify_users, format_user_display, run_notification_side_effect,
+        user_cursor, notification_cursor, notify_user)
     return app
 
 # pri, pub, pri_pem, pub_pem, has = generate_rsa_keys()

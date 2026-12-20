@@ -1325,16 +1325,23 @@ class UserDb(Db):
                     (uida, uidb),
                 )
                 current = self.cursor.fetchone()
-                if current and current[0] == "blocked":
-                    return False
                 if current:
+                    if current[0] != 'pending':
+                        self.conn.commit()
+                        return current[0] == 'friend'
                     self.cursor.execute(
-                        "UPDATE friendship SET relationship = 'friend' WHERE user1 = ? AND user2 = ?",
+                        "UPDATE friendship SET relationship = 'friend' WHERE user1 = ? AND user2 = ? "
+                        "AND relationship = 'pending' AND COALESCE(blocked_by_user1, FALSE) = FALSE "
+                        "AND COALESCE(blocked_by_user2, FALSE) = FALSE",
                         (uida, uidb),
                     )
+                    if not self.cursor.rowcount:
+                        self.conn.commit()
+                        return False
                 else:
                     self.cursor.execute(
-                        "INSERT INTO friendship (user1, user2, adder, relationship, blocked_by_user1, blocked_by_user2) VALUES (?, ?, ?, 'friend', ?, ?)",
+                        "INSERT INTO friendship (user1, user2, adder, relationship, blocked_by_user1, "
+                        "blocked_by_user2, request_message, request_at) VALUES (?, ?, ?, 'friend', ?, ?, '', 0)",
                         (uida, uidb, uida, False, False),
                     )
                 self.conn.commit()

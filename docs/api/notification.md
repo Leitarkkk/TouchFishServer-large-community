@@ -75,6 +75,7 @@ TFV5 的通知系统由两部分组成：
 - `group.invited`
 - `group.invited.pending`
 - `group.join.approved`
+- `group.join.auto`：申请人答题成功，通知群主和管理员，`meta.gid` 为目标群。
 
 消息事件（`message.plain` / `message.file` / `message.recalled`）已不再出现在通知系统中。
 

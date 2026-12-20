@@ -15,7 +15,9 @@ _PORT = [21000]
 
 
 class Harness:
-    def __init__(self, cfg=None):
+    def __init__(self, cfg=None, *, private_key=None, contact=None):
+        self.private_key = private_key
+        self.contact = contact or SimpleNamespace(refresh_config=lambda: None)
         self.tmp = tempfile.TemporaryDirectory()
         self.orig_cwd = os.getcwd()
         _PORT[0] += 2
@@ -58,10 +60,10 @@ class Harness:
 
     def _build(self):
         return web.main(
-            self.port_api, self.port_tcp, None, None, None,
+            self.port_api, self.port_tcp, None, self.private_key, None,
             self.users, self.forum, self.files, self.notifications,
             self.messages, self.groups,
-            SimpleNamespace(refresh_config=lambda: None),
+            self.contact,
             self.stickers,
             jwt_secret=b"test-secret-01234567890123456789", jwt_key_store=object(),
             tickets_cursor=self.tickets, punishments_cursor=self.punishments,

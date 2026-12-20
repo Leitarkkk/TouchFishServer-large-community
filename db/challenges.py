@@ -1,7 +1,11 @@
 """Shared storage for group and friend request questions in the group database."""
 
 import hmac
+import json
+from dataclasses import dataclass
+import re
 import secrets
+import time
 
 from db.dialect import SQLiteDialect
 
@@ -24,6 +28,7 @@ SCHEMA = (
         attempts INTEGER NOT NULL DEFAULT 0,
         created_at REAL NOT NULL,
         expires_at REAL NOT NULL,
+        used_at REAL,
         consumed INTEGER NOT NULL DEFAULT 0,
         message TEXT NOT NULL
     )""",
@@ -45,6 +50,11 @@ def migrate(db):
             db.query('SELECT answers_json FROM join_requests WHERE 1 = 0')
 
 
+def remove_target(cur, scope, target):
+    cur.execute('DELETE FROM request_questions WHERE scope = ? AND target_id = ?', (scope, target))
+    cur.execute('DELETE FROM join_challenges WHERE scope = ? AND target_id = ?', (scope, target))
+
+
 class RequestError(Exception):
     pass
 
@@ -62,6 +72,18 @@ def _text(value, limit):
 def _public(rows):
     return [{'qid': qid, 'prompt': prompt, 'match_mode': mode}
             for qid, prompt, mode, _ in rows]
+
+
+@dataclass(frozen=True)
+class Verdict:
+    correct: bool
+    message: str
+    answers_json: str | None
+    remaining: int
+
+
+MAX_HOURLY = 5
+TTL = 600
 
 
 class Questions:
@@ -137,3 +159,72 @@ class Questions:
             return _public(new)
 
         return self._write(scope, target, update)
+
+    @staticmethod
+    def _remaining(cur, scope, target, uid, now):
+        # Issuance reserves a slot; count from submission if a nonce has been used.
+        cur.execute('SELECT COUNT(*) FROM join_challenges WHERE scope = ? AND target_id = ? '
+                    'AND uid = ? AND COALESCE(used_at, created_at) > ?',
+                    (scope, target, uid, now - 3600))
+        return max(0, MAX_HOURLY - cur.fetchone()[0])
+
+    def issue(self, scope, target, uid, message):
+        # No questions: keep the original admission path read-only until it writes.
+        if not self.db.query('SELECT 1 FROM request_questions WHERE scope = ? AND target_id = ? LIMIT 1',
+                             (scope, target)):
+            return None
+
+        def create(cur, rows):
+            if not rows:
+                # A concurrent replacement removed the observed rows while we waited.
+                # Never turn that into an open admission; the client can start again.
+                raise RequestError('challenge_invalid')
+            now = time.time()
+            cid = secrets.token_hex(32)
+            expires = now + TTL
+            remaining = self._remaining(cur, scope, target, uid, now)
+            if not remaining:
+                raise RequestError('rate_limited')
+            cur.execute('DELETE FROM join_challenges WHERE created_at <= ?', (now - 3600 - TTL,))
+            cur.execute('UPDATE join_challenges SET consumed = 1 WHERE scope = ? AND target_id = ? '
+                        'AND uid = ? AND consumed = 0', (scope, target, uid))
+            cur.execute('INSERT INTO join_challenges '
+                        '(scope, target_id, uid, cid, created_at, expires_at, message) '
+                        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                        (scope, target, uid, cid, now, expires, message))
+            return {'challenge': cid, 'expires_at': expires, 'attempts_remaining': remaining,
+                    'questions': _public(rows)}
+
+        return self._write(scope, target, create)
+
+    def consume(self, scope, target, uid, req):
+        cid = req.get('cid')
+        if not isinstance(cid, str) or not re.fullmatch('[0-9a-f]{64}', cid):
+            raise RequestError('challenge_invalid')
+
+        def check(cur, rows):
+            now = time.time()
+            manual = req.get('manual', False)
+            if type(manual) is not bool or (manual and 'answers' in req):
+                raise RequestError('invalid_request')
+            cur.execute('UPDATE join_challenges SET consumed = 1, used_at = ?, attempts = ? '
+                        'WHERE cid = ? AND scope = ? AND target_id = ? AND uid = ? '
+                        'AND consumed = 0 AND expires_at > ?',
+                        (now, int(not manual), cid, scope, target, uid, now))
+            if cur.rowcount != 1 or not rows:
+                raise RequestError('challenge_invalid')
+            cur.execute('SELECT message FROM join_challenges WHERE cid = ?', (cid,))
+            message = cur.fetchone()[0]
+            remaining = self._remaining(cur, scope, target, uid, now)
+            if manual:
+                return Verdict(False, message, None, remaining)
+            answers = req.get('answers')
+            if not isinstance(answers, list) or len(answers) != len(rows):
+                raise RequestError('invalid_request')
+            submitted = {qid: self._digest(qid, mode, value)
+                         for (qid, _, mode, _), value in zip(rows, answers)}
+            # Compare every answer. No partial scores, no plaintext in the audit record.
+            matches = [hmac.compare_digest(submitted[qid], digest) for qid, _, _, digest in rows]
+            return Verdict(all(matches), message, json.dumps(submitted), remaining)
+
+        return self._write(scope, target, check)

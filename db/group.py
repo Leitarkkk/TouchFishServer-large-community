@@ -599,6 +599,7 @@ class GroupDb(Db):
     def delete_group(self, gid: int):
         with self.lock:
             def operation():
+                challenges.remove_target(self.cursor, 'group', gid)
                 self.cursor.execute("DELETE FROM join_requests WHERE gid = ?", (gid,))
                 self.cursor.execute("DELETE FROM group_members WHERE gid = ?", (gid,))
                 self.cursor.execute("DELETE FROM groups WHERE gid = ?", (gid,))
@@ -609,7 +610,7 @@ class GroupDb(Db):
 
             return self._execute_with_retry(operation)
 
-    def add_member(self, gid: int, new_member: int) -> bool:
+    def add_member(self, gid: int, new_member: int, *, resolve_pending=False) -> bool:
         cfg = self._config_reader()
         limit = cfg.get("single_group_max_people", 200)
         with self.lock:
@@ -633,6 +634,11 @@ class GroupDb(Db):
                     "INSERT INTO group_members (gid, uid, role, join_time) VALUES (?, ?, 0, ?)",
                     (gid, new_member, time.time()),
                 )
+                if resolve_pending:
+                    self.cursor.execute(
+                        "UPDATE join_requests SET status = 'approved' "
+                        "WHERE gid = ? AND uid = ? AND status = 'pending'", (gid, new_member),
+                    )
                 self.conn.commit()
                 self._members_cache.invalidate(int(gid))
                 return True
@@ -741,7 +747,7 @@ class GroupDb(Db):
         return True
 
     def request_join(self, gid: int, uid: int, inviter_uid: int = 0,
-                     message: str = '') -> tuple:
+                     message: str = '', answers_json: str | None = None) -> tuple:
         """创建入群申请"""
         with self.lock:
             def operation():
@@ -752,15 +758,15 @@ class GroupDb(Db):
                 existing = self.cursor.fetchone()
                 if existing:
                     self.cursor.execute(
-                        "UPDATE join_requests SET message = ?, request_time = ? WHERE rid = ?",
-                        (message, time.time(), existing[0]),
+                        "UPDATE join_requests SET message = ?, request_time = ?, answers_json = ? WHERE rid = ?",
+                        (message, time.time(), answers_json, existing[0]),
                     )
                     self.conn.commit()
                     return existing[0], False
                 self.cursor.execute(
-                    """INSERT INTO join_requests (gid, uid, inviter_uid, status, request_time, message)
-                       VALUES (?, ?, ?, 'pending', ?, ?)""",
-                    (gid, uid, inviter_uid, time.time(), message),
+                    """INSERT INTO join_requests (gid, uid, inviter_uid, status, request_time, message, answers_json)
+                       VALUES (?, ?, ?, 'pending', ?, ?, ?)""",
+                    (gid, uid, inviter_uid, time.time(), message, answers_json),
                 )
                 rid = self.cursor.lastrowid
                 self.conn.commit()
@@ -836,7 +842,10 @@ class GroupDb(Db):
             def operation():
                 self.cursor.execute("SELECT gid FROM groups WHERE creater = ?", (uid,))
                 deleted_gids = [row[0] for row in self.cursor.fetchall()]
+                challenges.remove_target(self.cursor, 'friend', uid)
+                self.cursor.execute("DELETE FROM join_challenges WHERE uid = ?", (uid,))
                 for gid in deleted_gids:
+                    challenges.remove_target(self.cursor, 'group', gid)
                     self.cursor.execute("DELETE FROM join_requests WHERE gid = ?", (gid,))
                     self.cursor.execute("DELETE FROM group_members WHERE gid = ?", (gid,))
                     self.cursor.execute("DELETE FROM groups WHERE gid = ?", (gid,))

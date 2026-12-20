@@ -31,7 +31,9 @@ TFV5 的好友系统基于申请-审核机制：一方发起好友申请后，�
 长度上限为服务器配置 `max_request_message_length`（默认 200），超长返回 `request_message_too_long`。
 留言会保存在关系记录中并随申请展示给接收方。
 
-返回：申请结果仍按 bool 约定返回——成功返回时间戳加 `True`，被拒（如已成为好友）返回时间戳加 `False`。
+若对方配置了[验证问题](challenges.md)，返回 `challenge` 与 `questions`，调用 `/friend/answer` 作答或转人工审核。
+
+未配置题目时：申请结果仍按 bool 约定返回——成功返回时间戳加 `True`，被拒（如已成为好友）返回时间戳加 `False`。
 
 失败特例（**仅当请求声明了 `detail_error: true`**，未声明时按[错误文档](errors.md)回 bool 接口的纯文本；
 `detail_error` 模式下为规范化错误码）：

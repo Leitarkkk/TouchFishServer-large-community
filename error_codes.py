@@ -84,6 +84,7 @@ ERRORS = {
     "sticker_too_large": ("STICKER_TOO_LARGE", "Sticker exceeds the maximum size", 413),
     "client_mid_conflict": ("MESSAGE_CLIENT_MID_CONFLICT", "Message client ID conflicts with existing content", 409),
     "already_recalled": ("MESSAGE_ALREADY_RECALLED", "Message has already been recalled", 409),
+    "challenge_invalid": ("CHALLENGE_INVALID", "Challenge expired or no longer valid", 409),
     "rate_limited": ("RATE_LIMITED", "Too many requests", 429),
     "conflict": ("CONFLICT", "Resource conflict", 409),
     "Password incorrect": ("AUTH_INVALID_PASSWORD", "Password is incorrect", 401),
