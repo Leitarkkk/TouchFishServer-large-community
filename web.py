@@ -1079,7 +1079,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             elif not group_cursor.query_gid(target_id):
                 raise ValueError("default group does not exist")
 
-    def apply_default_join_targets(uid, cfg=None):
+    def apply_default_join_targets(uid, cfg=None, *, skip_gid=None):
         cfg = cfg or read_config()
         try:
             targets = normalize_default_join_targets(cfg.get("default_join_targets", []))
@@ -1091,7 +1091,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if target.startswith("U"):
                     if target_id != uid and user_cursor.uid_query(target_id):
                         user_cursor.ensure_friend(uid, target_id)
-                elif group_cursor.query_gid(target_id):
+                elif target_id != skip_gid and group_cursor.query_gid(target_id):
                     group_cursor.add_member(target_id, uid)
             except Exception as e:
                 print("[WARN] default join {} 失败: {}".format(target, e))
@@ -2047,6 +2047,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             candidate = (candidate or "ext") + "_ext"
         return candidate
 
+    def _created_user_uid(username, created_at):
+        try:
+            return user_cursor.username_query(username)[0][0]
+        except Exception:
+            # Only clean up the row from this registration, not a reused name.
+            try:
+                rows = user_cursor.query(
+                    "SELECT uid FROM users WHERE username = ? AND create_time = ?",
+                    (username, created_at),
+                )
+                if rows:
+                    user_cursor.delete_user(rows[0][0])
+            except Exception:
+                app.logger.exception("Failed to clean up new user after readback failure")
+            raise
+
     def auto_create_external_user(payload, sub):
         """
         外部身份自动建号（随机密码，仅能经外部平台登录）
@@ -2064,16 +2080,35 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 trial = candidate[:20 - len(suffix)] + suffix
             if not user_cursor.validate_username(trial):
                 continue
-            if user_cursor.user_create(trial, secrets.token_hex(32), time.time(), email, stat="user"):
-                uid = user_cursor.username_query(trial)[0][0]
+            created_at = time.time()
+            if user_cursor.user_create(trial, secrets.token_hex(32), created_at, email, stat="user"):
+                uid = _created_user_uid(trial, created_at)
                 break
         if uid is None:
             return None
         if not ensure_notification_table(uid):
             user_cursor.delete_user(uid)
             return None
-        apply_default_join_targets(uid)
         return uid
+
+    def _join_invite_bound_group(target_uid, bound_gid):
+        if bound_gid is None:
+            return
+        try:
+            if group_cursor.query_gid(bound_gid):
+                if not group_cursor.add_member(bound_gid, target_uid):
+                    app.logger.warning(
+                        "Invite bound group %s full or skipped for uid %s",
+                        bound_gid,
+                        target_uid,
+                    )
+        except Exception as error:
+            app.logger.warning(
+                "Invite bound group %s join failed for uid %s: %s",
+                bound_gid,
+                target_uid,
+                error,
+            )
 
     @api("/auth/external/login", methods=["POST"])
     def external_login(req):
@@ -2089,16 +2124,67 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if uid is None:
             if not issuer_cfg.get("allow_auto_create", False):
                 return {"error": "external_not_linked"}
-            uid = auto_create_external_user(payload, sub)
-            if uid is None:
-                return {"error": "conflict"}
-            # 建号后绑定；失败说明并发请求刚绑定同一身份，回滚本次建号
-            if not user_cursor.bind_identity(iss, sub, uid):
-                existing_uid = user_cursor.get_identity_uid(iss, sub)
-                user_cursor.delete_user(uid)
-                if existing_uid is None:
+            cfg = read_config()
+            if not cfg.get("allow_register", True):
+                return {"error": "register_disabled"}
+            registration_mode = normalize_registration_mode(cfg.get("registration_mode"))
+            redeemed = None
+            if registration_mode == "invite":
+                if invite_cursor is None:
+                    return {"error": "register_disabled"}
+                raw_invite = req.get("invite_code")
+                if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
+                    return {"success": False, "error": "invite_code_required"}
+                invite_code_norm = invite_codes.normalize_code(raw_invite)
+                redeemed = (
+                    invite_cursor.redeem(
+                        invite_codes.hash_code(jwt_secret, invite_code_norm),
+                        time.time(),
+                    )
+                    if invite_code_norm
+                    else None
+                )
+                if redeemed is None:
+                    return {"success": False, "error": "invalid_invite_code"}
+
+            def _rollback_ext_invite():
+                nonlocal redeemed
+                item, redeemed = redeemed, None
+                if item is not None:
+                    try:
+                        invite_cursor.release(item[0])
+                    except Exception as error:
+                        app.logger.warning("Failed to roll back external invite redemption: %s", error)
+
+            created_uid = None
+            try:
+                created_uid = auto_create_external_user(payload, sub)
+                if created_uid is None:
+                    _rollback_ext_invite()
                     return {"error": "conflict"}
-                uid = existing_uid
+                # 建号后绑定；失败说明并发请求刚绑定同一身份，回滚本次建号与核销
+                if not user_cursor.bind_identity(iss, sub, created_uid):
+                    existing_uid = user_cursor.get_identity_uid(iss, sub)
+                    user_cursor.delete_user(created_uid)
+                    created_uid = None
+                    _rollback_ext_invite()
+                    if existing_uid is None:
+                        return {"error": "conflict"}
+                    uid = existing_uid
+                else:
+                    uid = created_uid
+                    created_uid = None
+                    bound_gid = redeemed[8] if redeemed is not None else None
+                    apply_default_join_targets(uid, cfg, skip_gid=bound_gid)
+                    _join_invite_bound_group(uid, bound_gid)
+            except Exception:
+                if created_uid is not None:
+                    try:
+                        user_cursor.delete_user(created_uid)
+                    except Exception:
+                        pass
+                _rollback_ext_invite()
+                raise
         row = user_cursor.uid_query(uid)
         if not row:
             return {"error": "external_token_invalid"}
@@ -2644,12 +2730,38 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         cfg = read_config()
         if not cfg.get("allow_register", True):
             return {"error": "register_disabled"}
+        registration_mode = normalize_registration_mode(cfg.get("registration_mode"))
+        invite_code_norm = None
+        if registration_mode == "invite":
+            if invite_cursor is None:
+                return {"error": "register_disabled"}
+            raw_invite = req.get("invite_code")
+            if raw_invite is None or (isinstance(raw_invite, str) and not raw_invite.strip()):
+                return {"success": False, "error": "invite_code_required"}
+            # 格式非法与不存在/过期/用尽统一为 invalid_invite_code，不泄露状态
+            invite_code_norm = invite_codes.normalize_code(raw_invite)
         is_captcha = cfg.get("captcha", False)
         is_email_activate = cfg.get("email_activate", "")
-        if (not isinstance(username, str) or len(username) < int(cfg.get("min_username_length", 4))
+        min_uname_len = int(cfg.get("min_username_length", 4))
+        if (not isinstance(username, str)
+                or len(username) < min_uname_len
+                or len(username) > 20
+                or " " in username
                 or not password_allowed(password, cfg)):
             return bool_res()[False]
-        
+
+        email = None
+        if "email" in req.keys():
+            email = req["email"]
+        if email is not None and not isinstance(email, str):
+            return bool_res()[False]
+        if is_email_activate and not email:
+            return bool_res()[False]
+        if not user_cursor.validate_username(username):
+            return bool_res()[False]
+        if email and not user_cursor.validate_email(email):
+            return bool_res()[False]
+
         if is_captcha:
             provider = cfg.get("captcha_provider", "image")
             if captcha_service.is_third_party(provider):
@@ -2663,28 +2775,73 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 if not captcha_ok:
                     # 验证码错误/过期/已消费：该 stamp 已被作废，客户端需刷新后重试
                     return {"error": "captcha_invalid"}
-        
-        email = None
-        if "email" in req.keys():
-            email = req["email"] 
-        
-        if is_email_activate and not email:
-            return bool_res()[False]
+
+        redeemed = None
+        if registration_mode == "invite":
+            redeemed = invite_cursor.redeem(
+                invite_codes.hash_code(jwt_secret, invite_code_norm), time.time()) \
+                if invite_code_norm else None
+            if redeemed is None:
+                return {"success": False, "error": "invalid_invite_code"}
+
+        def _rollback_invite():
+            nonlocal redeemed
+            item, redeemed = redeemed, None
+            if item is not None:
+                try:
+                    invite_cursor.release(item[0])
+                except Exception as error:
+                    app.logger.warning("Failed to roll back invite code redemption: %s", error)
+
+        try:
+            return _finish_register(
+                cfg, username, password, email, is_email_activate, redeemed, _rollback_invite)
+        except Exception:
+            _rollback_invite()
+            raise
+
+    def _finish_register(cfg, username, password, email, is_email_activate, redeemed, rollback_invite):
         initial_stat = "pending" if is_email_activate else "user"
-        succeeded = user_cursor.user_create(username, password, time.time(), email, stat=initial_stat)
+        created_at = time.time()
+        succeeded = user_cursor.user_create(username, password, created_at, email, stat=initial_stat)
         if not succeeded:
+            rollback_invite()
             return bool_res()[False]
-        target_uid = user_cursor.username_query(username)[0][0]
-        if is_email_activate and not register_tool.email_code_async(
-                cfg["email_activate"], port_api, email, cfg["email_password"],
-                locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
-            user_cursor.delete_user(target_uid)
-            return bool_res()[False]
-        if not ensure_notification_table(target_uid):
-            user_cursor.delete_user(target_uid)
-            return bool_res()[False]
-        apply_default_join_targets(target_uid, cfg)
-        return bool_res()[True]
+        target_uid = _created_user_uid(username, created_at)
+        try:
+            if not ensure_notification_table(target_uid):
+                user_cursor.delete_user(target_uid)
+                rollback_invite()
+                return bool_res()[False]
+            bound_gid = redeemed[8] if redeemed is not None else None
+            if is_email_activate:
+                # Activation can finish as soon as the email is queued.
+                if bound_gid is not None and invite_cursor is not None:
+                    invite_cursor.defer_bound_group(target_uid, bound_gid)
+                if not register_tool.email_code_async(
+                        cfg["email_activate"], port_api, email, cfg["email_password"],
+                        locks['config'], locks['activate'], uid=target_uid, purpose="activate"):
+                    if bound_gid is not None and invite_cursor is not None:
+                        invite_cursor.pop_pending_bound_group(target_uid)
+                    user_cursor.delete_user(target_uid)
+                    rollback_invite()
+                    return bool_res()[False]
+            apply_default_join_targets(target_uid, cfg, skip_gid=bound_gid)
+            if not is_email_activate:
+                _join_invite_bound_group(target_uid, bound_gid)
+            return bool_res()[True]
+        except Exception:
+            try:
+                if invite_cursor is not None:
+                    invite_cursor.pop_pending_bound_group(target_uid)
+            except Exception:
+                pass
+            try:
+                user_cursor.delete_user(target_uid)
+            except Exception:
+                pass
+            rollback_invite()
+            raise
 
     @api("/auth/activate", methods=["POST"])
     def activate(req):
@@ -2699,11 +2856,15 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if not register_tool.verify_email(port_api, email, activate_code, locks['activate'],
                                           uid=uid, purpose="activate"):
             return bool_res()[False]
-        activated = bool_res()[user_cursor.activate_pending(uid, email)]
-        if activated:
+        did_activate = user_cursor.activate_pending(uid, email)
+        if did_activate:
             register_tool.consume_email_code(port_api, email, activate_code, locks['activate'],
                                              uid=uid, purpose="activate")
-        return activated
+            if invite_cursor is not None:
+                pending_gid = invite_cursor.pop_pending_bound_group(uid)
+                if pending_gid is not None:
+                    _join_invite_bound_group(uid, pending_gid)
+        return bool_res()[did_activate]
 
     @api("/auth/resend_activation", methods=["POST"], resolve_identity=False)
     def resend_activation(req):

@@ -37,6 +37,7 @@ class Harness:
         p = self.port_api
         self.users = db.UserDb(hasher, d("user"), p, self.port_tcp)
         self.users.create_user_table()
+        self.users.create_friend_table()
         self.forum = db.ForumDb(d("forum"), p, self.port_tcp)
         self.files = db.FileDb(d("file"), p)
         self.notifications = db.NotificationsDb(d("notification"), p)
