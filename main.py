@@ -11,6 +11,7 @@ import moderation
 from captcha.image import ImageCaptcha
 import threading
 import web
+import community_license
 from json_store import atomic_output, read_json, update_json, write_json
 import db
 from db.dialect import SQLiteDialect, MySQLDialect, PostgreSQLDialect
@@ -578,6 +579,7 @@ def main(args=None):
     if PUB_KEY.public_numbers() != PRI_KEY.public_key().public_numbers():
         raise ValueError("请求信封公钥和私钥不匹配，请恢复匹配的密钥备份。")
     pub_pem = Path("res/{}/secret/pub.pem".format(PORT_API)).read_bytes()
+    community_license.bind(PORT_API, pub_pem)  # non-Flask workers
 
     # JWT 签名密钥环
     # 构造时只建目录、不生成密钥

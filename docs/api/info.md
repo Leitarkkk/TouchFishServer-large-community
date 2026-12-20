@@ -25,6 +25,12 @@
     "external_auth_providers" : [{"id": "github", "name": "GitHub"}],
     "allow_register" : <true_or_false>,
     "registration_mode" : "open" | "invite",
+    "license" : {
+        "version": "V5",
+        "issuer": null,
+        "edition": "Community",
+        "features": {"ai_summary": false, "directory_listing": false, "theme_presets": false}
+    },
     "community" : {
         "mode" : "multi" | "single",
         "group_create_policy" : "everyone" | "admin_only" | "disabled",
@@ -106,6 +112,8 @@ configuration to publish TURN servers.
 `jwt_jwks_enabled` 表示 JWKS 端点是否开放；关闭时 `jwt_jwks_uri` 为空字符串。
 HS256 模式下 JWKS 为空数组，属正常现象。
 详见[账号文档](auth.md)的「本服作为签发方（非对称 JWT / JWKS / Discovery）」。
+
+`license` 为[离线授权](../community_license.md)的只读摘要，管理端查询/保存也会返回。`version` 是服务器 API 主版本，`issuer` 是已验签的授权方显示名（未授权时为 `null`），`edition` 是当前有效的许可类型 `Community` 或 `Pro`。不返回签名、到期时间、指纹、密钥或完整许可证。旧服务器缺少该对象时关闭预设等增强入口，手工编辑与历史数据仍可用。`license.features` 与以下顶层开关独立，不能作为目录验签凭证。
 
 `features` 为服务器功能开关的当前值（在实例 config.json 的 `features` 中配置，缺省全部开启）。
 按设计，细分开关关闭后对应写操作会被服务端拒绝（错误码 `FEATURE_DISABLED_*`），客户端应据此隐藏入口；

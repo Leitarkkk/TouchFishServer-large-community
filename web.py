@@ -42,6 +42,7 @@ import jwt_tool
 import jwt_keys
 import invite_codes
 import request_challenges
+import community_license
 from crypto import generate_rsa_keys, return_app_route
 from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
@@ -237,6 +238,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
     jwt_key_store 是本服非对称签名密钥环（不传时自动创建）
     """
     app = Flask(__name__)
+    community_license.bind(port_api, pub_pem, app=app)
     jwt_secret = jwt_tool.load_secret(port_api) if jwt_secret is None else jwt_secret
     if jwt_key_store is None:
         jwt_key_store = jwt_keys.KeyStore("res/{}/secret".format(port_api))
@@ -1066,8 +1068,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             result.append(item)
         return result or default_stun
 
-    def serialize_server_settings(cfg, include_manage=False):
+    def serialize_server_settings(cfg, include_manage=False, license_info=None):
         ret = {
+            "license" : license_info or community_license.public_info(),
             "server_name" : cfg.get("server_name", "TouchFish"),
             "port_api" : port_api,
             "port_tcp" : port_tcp,
@@ -4172,7 +4175,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             {"uid": row[0], "username": row[1]} for row in rows if row[0] != uid
         ], ensure_ascii=False)
 
-    _info_cache = [(0.0, None, None)]
+    _info_cache = [(0.0, None, None, None)]
 
     @app.route("/info")
     def info():
@@ -4182,19 +4185,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             mtime = os.path.getmtime(cfg_path)
         except OSError:
             mtime = None
-        cached_ts, cached_mtime, cached_body = _info_cache[0]
+        license_info = community_license.public_info()
+        cached_ts, cached_mtime, cached_license, cached_body = _info_cache[0]
         if (
             cached_body is None
+            or license_info != cached_license
             or (now - cached_ts) >= 2.0
             or (mtime is not None and cached_mtime != mtime)
         ):
-            cached_body = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
-            _info_cache[0] = (now, mtime, cached_body)
+            settings = serialize_server_settings(read_config(), license_info=license_info)
+            cached_body = json.dumps(settings, ensure_ascii=False)
+            _info_cache[0] = (now, mtime, license_info, cached_body)
         return Response(
             cached_body,
             status=200,
             mimetype="application/json",
-            headers={"Cache-Control": "public, max-age=2"},
+            headers={"Cache-Control": "no-store" if license_info["issuer"] else "public, max-age=2"},
         )
 
     def _etag_matches(if_none_match, etag):

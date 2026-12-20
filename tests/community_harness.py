@@ -15,7 +15,8 @@ _PORT = [21000]
 
 
 class Harness:
-    def __init__(self, cfg=None, *, private_key=None, contact=None):
+    def __init__(self, cfg=None, *, private_key=None, contact=None, pub_pem=None):
+        self.pub_pem = pub_pem
         self.private_key = private_key
         self.contact = contact or SimpleNamespace(
             refresh_config=lambda: None, notify_user=lambda *a, **kw: None,
@@ -67,7 +68,7 @@ class Harness:
 
     def _build(self):
         return web.main(
-            self.port_api, self.port_tcp, None, self.private_key, None,
+            self.port_api, self.port_tcp, self.pub_pem, self.private_key, None,
             self.users, self.forum, self.files, self.notifications,
             self.messages, self.groups,
             self.contact,
