@@ -16,6 +16,7 @@ import '../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
 import '../utils/failure_reason.dart';
 import 'app_alert_dialog.dart';
+import 'reports.dart';
 import 'app_context_menu.dart';
 import '../widgets/media/image_lightbox.dart';
 import '../widgets/media/video_viewer.dart';
@@ -112,6 +113,7 @@ Future<void> _showRecalledOriginalDialog(
 enum MessageActionKind {
   copy,
   saveAs,
+  report,
   reply,
   forward,
   selectMultiple,
@@ -294,6 +296,13 @@ List<MessageAction> buildMessageActions(
         label: l10n.messageActionCopy,
         onInvoke: () => _copyMessage(context, message),
       ),
+    if (actionable && !message.isMe && message.mid! > 0)
+      MessageAction(
+        kind: MessageActionKind.report,
+        icon: Icons.flag_outlined,
+        label: l10n.ticketReport,
+        onInvoke: () => showReport(context, ReportTarget.message(message.mid!)),
+      ),
     if (_canSaveMessageAsFile(message))
       MessageAction(
         kind: MessageActionKind.saveAs,
@@ -378,6 +387,7 @@ const Set<MessageActionKind> _hoverActionKinds = {
 const Set<MessageActionKind> _desktopMenuKinds = {
   MessageActionKind.copy,
   MessageActionKind.saveAs,
+  MessageActionKind.report,
   MessageActionKind.reply,
   MessageActionKind.forward,
   MessageActionKind.recall,

@@ -8,6 +8,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from flask import Flask, jsonify, request
 
+import community_license
+
 from .protocol import public_key_b64, sign_record, signing_bytes
 from .store import DirectoryStore
 
@@ -23,7 +25,9 @@ def create_app(
     *,
     listing_allowed: Callable[[dict], bool] | None = None,
 ) -> Flask:
-    """Optional local policy is checked per candidate, never during resolution."""
+    """Default to offline license checks for listing, never for resolution."""
+    if listing_allowed is None:
+        listing_allowed = community_license.listing_allowed
     if not isinstance(signing_key, Ed25519PrivateKey):
         raise ValueError("expected an Ed25519 directory signing key")
     store = DirectoryStore(db_path)

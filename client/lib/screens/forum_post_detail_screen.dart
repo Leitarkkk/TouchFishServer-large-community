@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import '../l10n/app_localizations.dart';
-import '../models/support_ticket.dart';
-import '../widgets/support/ticket_compose_sheet.dart';
+import '../widgets/reports.dart';
 import '../models/forum_model.dart';
 import '../models/user_profile.dart';
 import '../theme/tokens.dart';
@@ -352,12 +351,9 @@ class _ForumPostDetailScreenState extends State<ForumPostDetailScreen> {
           IconButton(
             tooltip: l10n.ticketReport,
             icon: const Icon(Icons.flag_outlined),
-            onPressed: () => showTicketComposeSheet(
+            onPressed: () => showReport(
               context,
-              type: TicketType.report,
-              targetType: 'post',
-              targetId: '${widget.forumId}:${widget.postId}',
-              initialTitle: l10n.ticketReport,
+              ReportTarget.post(int.parse(widget.postId), int.parse(widget.forumId)),
             ),
           ),
           if (_canDeletePost(post))

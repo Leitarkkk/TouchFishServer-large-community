@@ -43,6 +43,71 @@ class AppLocalizationsZh extends AppLocalizations {
   String get communityLocked => '密钥不可用，请重试安全存储';
 
   @override
+  String get requestGroupQuestions => '入群验证问题';
+
+  @override
+  String get requestFriendQuestions => '好友验证问题';
+
+  @override
+  String get requestQuestionsHelp => '最多 5 题。全部答对即自动通过；删除全部问题可恢复原有申请规则。';
+
+  @override
+  String get requestQuestionAdd => '添加问题';
+
+  @override
+  String get requestQuestionRemove => '删除问题';
+
+  @override
+  String get requestQuestionUp => '上移';
+
+  @override
+  String get requestQuestionDown => '下移';
+
+  @override
+  String get requestQuestionPrompt => '问题';
+
+  @override
+  String get requestQuestionKeep => '留空保留原答案';
+
+  @override
+  String get requestQuestionCase => '忽略大小写';
+
+  @override
+  String get requestQuizTitle => '验证问题';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '剩余 $count 次机会';
+  }
+
+  @override
+  String get requestQuizDescription => '全部答对即可自动通过，未全答对会转为人工审核。';
+
+  @override
+  String get requestQuizSubmit => '提交答案';
+
+  @override
+  String get requestQuizManual => '申请人工审核';
+
+  @override
+  String get requestQuizRequired => '请输入 1 至 200 个字符';
+
+  @override
+  String get requestQuizAnswer => '答案';
+
+  @override
+  String get requestQuizExpired => '问题已过期或变更，请重新申请。';
+
+  @override
+  String get requestQuizLimit => '已达尝试上限，请一小时后再试。';
+
+  @override
+  String get requestQuizPending => '已转为人工审核';
+
+  @override
+  String get requestQuizFriendSuccess => '已成为好友';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -2797,6 +2862,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aboutAppInfoSection => '应用信息';
 
   @override
+  String get aboutServerLicense => '服务器授权';
+
+  @override
+  String get aboutLicenseIssuer => '授权方';
+
+  @override
   String get aboutPackageName => '包名';
 
   @override
@@ -4388,6 +4459,60 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ticketReport => '举报';
+
+  @override
+  String get reportMessage => '举报消息';
+
+  @override
+  String get reportUser => '举报用户';
+
+  @override
+  String get reportPost => '举报帖子';
+
+  @override
+  String get reportDetails => '补充说明（可选）';
+
+  @override
+  String get reportDefaultReason => '内容或行为不当';
+
+  @override
+  String get reportSubmitted => '举报已提交';
+
+  @override
+  String get reportMine => '我的举报';
+
+  @override
+  String get reportEmpty => '暂无举报记录';
+
+  @override
+  String get reportPending => '待审核';
+
+  @override
+  String get reportDismissed => '未采纳';
+
+  @override
+  String get reportMore => '加载更早的举报';
+
+  @override
+  String get reportLoadFailed => '举报记录加载失败';
+
+  @override
+  String get reportQueue => '举报审核';
+
+  @override
+  String get reportManual => '转人工审核';
+
+  @override
+  String get reportDismiss => '不予采纳';
+
+  @override
+  String get reportAudit => '导出处置审计日志';
+
+  @override
+  String get reportAuditUser => '被处置用户 UID（可选）';
+
+  @override
+  String get reportAuditLimit => '记录过多，请缩小范围。';
 
   @override
   String get ticketReportDesc => '举报违规内容或用户';
@@ -6430,6 +6555,71 @@ class AppLocalizationsZh extends AppLocalizations {
   String get labelColon => '：';
 
   @override
+  String get adminSummary => '群聊总结';
+
+  @override
+  String get adminSummaryDescription => '查看群内讨论的话题、待解问题与风险。';
+
+  @override
+  String get adminSummaryPrivacy => '生成总结会将群消息发送至服务器配置的 AI 服务商。请核实结果后再采取行动。';
+
+  @override
+  String get adminSummaryDay => '24 小时';
+
+  @override
+  String get adminSummaryWeek => '7 天';
+
+  @override
+  String get adminSummaryMonth => '30 天';
+
+  @override
+  String get adminSummaryGenerate => '生成总结';
+
+  @override
+  String get adminSummaryInvalidGroup => '请输入有效的群号。';
+
+  @override
+  String get adminSummaryQueued => '排队中';
+
+  @override
+  String get adminSummaryRunning => '正在总结…';
+
+  @override
+  String get adminSummaryDisabled => '此服务器未启用 AI 总结。';
+
+  @override
+  String get adminSummaryQuota => '服务器今日的总结额度已用完。';
+
+  @override
+  String get adminSummaryFailed => '总结失败，请稍后重试。';
+
+  @override
+  String get adminSummaryEmpty => '此时间段内没有文字消息。';
+
+  @override
+  String get adminSummaryCached => '已复用近期任务';
+
+  @override
+  String adminSummaryCount(int count) {
+    return '已分析 $count 条消息';
+  }
+
+  @override
+  String get adminSummaryTopics => '主要话题';
+
+  @override
+  String get adminSummaryQuestions => '问题';
+
+  @override
+  String get adminSummarySentiment => '讨论氛围';
+
+  @override
+  String get adminSummaryRisks => '风险';
+
+  @override
+  String get adminSummarySuggestions => '建议';
+
+  @override
   String get adminThemeEditor => '主题与欢迎页';
 
   @override
@@ -6437,6 +6627,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get adminThemePresets => '预设';
+
+  @override
+  String get adminThemePresetsLocked => '使用预设需 Pro 授权。你仍可手动编辑主题。';
 
   @override
   String get adminThemePresetDefault => '默认紫';

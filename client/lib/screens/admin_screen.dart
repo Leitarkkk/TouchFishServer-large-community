@@ -9,6 +9,7 @@ import '../services/ticket_inbox_service.dart';
 import '../services/snackbar_service.dart';
 import '../utils/wide_screen_helper.dart';
 import '../widgets/admin_ui.dart';
+import '../widgets/reports.dart';
 import 'admin_file_management_screen.dart';
 
 class AdminScreen extends StatefulWidget {
@@ -251,6 +252,19 @@ class _AdminScreenState extends State<AdminScreen> {
                     card(
                       _buildAdminActionCard(
                         context,
+                        icon: Icons.flag_outlined,
+                        title: l10n.reportQueue,
+                        description: l10n.ticketReportDesc,
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => const ReportList(admin: true),
+                          ),
+                        ),
+                      ),
+                    ),
+                    card(
+                      _buildAdminActionCard(
+                        context,
                         icon: Icons.support_agent_outlined,
                         title: l10n.ticketQueue,
                         description: l10n.ticketFeedback,
@@ -285,6 +299,15 @@ class _AdminScreenState extends State<AdminScreen> {
                         title: l10n.adminAccountManagement,
                         description: l10n.adminAccountManagementDescription,
                         onTap: _openAccountManagement,
+                      ),
+                    ),
+                    card(
+                      _buildAdminActionCard(
+                        context,
+                        icon: Icons.auto_awesome_outlined,
+                        title: l10n.adminSummary,
+                        description: l10n.adminSummaryDescription,
+                        onTap: () => context.push(AppRoutes.adminSummary),
                       ),
                     ),
                     card(

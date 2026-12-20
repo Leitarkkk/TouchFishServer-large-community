@@ -166,6 +166,132 @@ abstract class AppLocalizations {
   /// **'Pin unavailable — retry secure storage'**
   String get communityLocked;
 
+  /// No description provided for @requestGroupQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Group entry questions'**
+  String get requestGroupQuestions;
+
+  /// No description provided for @requestFriendQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Friend request questions'**
+  String get requestFriendQuestions;
+
+  /// No description provided for @requestQuestionsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up to five questions. Correct answers grant automatic approval. Remove all questions to restore the usual policy.'**
+  String get requestQuestionsHelp;
+
+  /// No description provided for @requestQuestionAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add question'**
+  String get requestQuestionAdd;
+
+  /// No description provided for @requestQuestionRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove question'**
+  String get requestQuestionRemove;
+
+  /// No description provided for @requestQuestionUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get requestQuestionUp;
+
+  /// No description provided for @requestQuestionDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get requestQuestionDown;
+
+  /// No description provided for @requestQuestionPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Question'**
+  String get requestQuestionPrompt;
+
+  /// No description provided for @requestQuestionKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank to keep the current answer'**
+  String get requestQuestionKeep;
+
+  /// No description provided for @requestQuestionCase.
+  ///
+  /// In en, this message translates to:
+  /// **'Ignore case'**
+  String get requestQuestionCase;
+
+  /// No description provided for @requestQuizTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification questions'**
+  String get requestQuizTitle;
+
+  /// No description provided for @requestQuizAttempts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} attempts remaining'**
+  String requestQuizAttempts(Object count);
+
+  /// No description provided for @requestQuizDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer all questions correctly for automatic approval. Otherwise your request goes to manual review.'**
+  String get requestQuizDescription;
+
+  /// No description provided for @requestQuizSubmit.
+  ///
+  /// In en, this message translates to:
+  /// **'Submit answers'**
+  String get requestQuizSubmit;
+
+  /// No description provided for @requestQuizManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Request manual review'**
+  String get requestQuizManual;
+
+  /// No description provided for @requestQuizRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter 1–200 characters'**
+  String get requestQuizRequired;
+
+  /// No description provided for @requestQuizAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer'**
+  String get requestQuizAnswer;
+
+  /// No description provided for @requestQuizExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'These questions expired or changed. Please start again.'**
+  String get requestQuizExpired;
+
+  /// No description provided for @requestQuizLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Attempt limit reached. Try again in an hour.'**
+  String get requestQuizLimit;
+
+  /// No description provided for @requestQuizPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent for manual review'**
+  String get requestQuizPending;
+
+  /// No description provided for @requestQuizFriendSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'You are now friends'**
+  String get requestQuizFriendSuccess;
+
   /// Application name
   ///
   /// In en, this message translates to:
@@ -5434,6 +5560,18 @@ abstract class AppLocalizations {
   /// **'Application Information'**
   String get aboutAppInfoSection;
 
+  /// No description provided for @aboutServerLicense.
+  ///
+  /// In en, this message translates to:
+  /// **'Server license'**
+  String get aboutServerLicense;
+
+  /// No description provided for @aboutLicenseIssuer.
+  ///
+  /// In en, this message translates to:
+  /// **'Issued by'**
+  String get aboutLicenseIssuer;
+
   /// No description provided for @aboutPackageName.
   ///
   /// In en, this message translates to:
@@ -8421,6 +8559,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Report'**
   String get ticketReport;
+
+  /// No description provided for @reportMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Report message'**
+  String get reportMessage;
+
+  /// No description provided for @reportUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Report user'**
+  String get reportUser;
+
+  /// No description provided for @reportPost.
+  ///
+  /// In en, this message translates to:
+  /// **'Report post'**
+  String get reportPost;
+
+  /// No description provided for @reportDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Details (optional)'**
+  String get reportDetails;
+
+  /// No description provided for @reportDefaultReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Inappropriate content or behavior'**
+  String get reportDefaultReason;
+
+  /// No description provided for @reportSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Report submitted'**
+  String get reportSubmitted;
+
+  /// No description provided for @reportMine.
+  ///
+  /// In en, this message translates to:
+  /// **'My reports'**
+  String get reportMine;
+
+  /// No description provided for @reportEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No reports yet'**
+  String get reportEmpty;
+
+  /// No description provided for @reportPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending review'**
+  String get reportPending;
+
+  /// No description provided for @reportDismissed.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismissed'**
+  String get reportDismissed;
+
+  /// No description provided for @reportMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load older reports'**
+  String get reportMore;
+
+  /// No description provided for @reportLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load reports'**
+  String get reportLoadFailed;
+
+  /// No description provided for @reportQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'Report queue'**
+  String get reportQueue;
+
+  /// No description provided for @reportManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual review'**
+  String get reportManual;
+
+  /// No description provided for @reportDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get reportDismiss;
+
+  /// No description provided for @reportAudit.
+  ///
+  /// In en, this message translates to:
+  /// **'Export audit log'**
+  String get reportAudit;
+
+  /// No description provided for @reportAuditUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Target UID (optional)'**
+  String get reportAuditUser;
+
+  /// No description provided for @reportAuditLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many records. Narrow the filter.'**
+  String get reportAuditLimit;
 
   /// No description provided for @ticketReportDesc.
   ///
@@ -12310,6 +12556,132 @@ abstract class AppLocalizations {
   /// **': '**
   String get labelColon;
 
+  /// No description provided for @adminSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Group summary'**
+  String get adminSummary;
+
+  /// No description provided for @adminSummaryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Review topics, open questions and risks in a group conversation.'**
+  String get adminSummaryDescription;
+
+  /// No description provided for @adminSummaryPrivacy.
+  ///
+  /// In en, this message translates to:
+  /// **'Generating a summary sends group messages to the AI provider configured by your server. Check the result before acting on it.'**
+  String get adminSummaryPrivacy;
+
+  /// No description provided for @adminSummaryDay.
+  ///
+  /// In en, this message translates to:
+  /// **'24 hours'**
+  String get adminSummaryDay;
+
+  /// No description provided for @adminSummaryWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get adminSummaryWeek;
+
+  /// No description provided for @adminSummaryMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'30 days'**
+  String get adminSummaryMonth;
+
+  /// No description provided for @adminSummaryGenerate.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate summary'**
+  String get adminSummaryGenerate;
+
+  /// No description provided for @adminSummaryInvalidGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid group ID.'**
+  String get adminSummaryInvalidGroup;
+
+  /// No description provided for @adminSummaryQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get adminSummaryQueued;
+
+  /// No description provided for @adminSummaryRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarizing…'**
+  String get adminSummaryRunning;
+
+  /// No description provided for @adminSummaryDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'AI summaries are disabled on this server.'**
+  String get adminSummaryDisabled;
+
+  /// No description provided for @adminSummaryQuota.
+  ///
+  /// In en, this message translates to:
+  /// **'The server has reached its daily summary limit.'**
+  String get adminSummaryQuota;
+
+  /// No description provided for @adminSummaryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not generate the summary. Try again later.'**
+  String get adminSummaryFailed;
+
+  /// No description provided for @adminSummaryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No text messages in this period.'**
+  String get adminSummaryEmpty;
+
+  /// No description provided for @adminSummaryCached.
+  ///
+  /// In en, this message translates to:
+  /// **'Reused a recent task'**
+  String get adminSummaryCached;
+
+  /// No description provided for @adminSummaryCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages analyzed: {count}'**
+  String adminSummaryCount(int count);
+
+  /// No description provided for @adminSummaryTopics.
+  ///
+  /// In en, this message translates to:
+  /// **'Topics'**
+  String get adminSummaryTopics;
+
+  /// No description provided for @adminSummaryQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Questions'**
+  String get adminSummaryQuestions;
+
+  /// No description provided for @adminSummarySentiment.
+  ///
+  /// In en, this message translates to:
+  /// **'Sentiment'**
+  String get adminSummarySentiment;
+
+  /// No description provided for @adminSummaryRisks.
+  ///
+  /// In en, this message translates to:
+  /// **'Risks'**
+  String get adminSummaryRisks;
+
+  /// No description provided for @adminSummarySuggestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggestions'**
+  String get adminSummarySuggestions;
+
   /// No description provided for @adminThemeEditor.
   ///
   /// In en, this message translates to:
@@ -12327,6 +12699,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Presets'**
   String get adminThemePresets;
+
+  /// No description provided for @adminThemePresetsLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Presets require Pro. You can still edit the theme manually.'**
+  String get adminThemePresetsLocked;
 
   /// No description provided for @adminThemePresetDefault.
   ///

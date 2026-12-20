@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/reports.dart';
+import '../theme/tokens.dart';
 import '../widgets/account/inbox_summary_card.dart';
 import '../models/user_profile.dart';
 import '../widgets/account/account_name.dart';
@@ -482,6 +484,14 @@ class _AccountScreenState extends State<AccountScreen> {
         leading: const Icon(Symbols.settings, size: 24),
         title: Text(l10n.accountAppSettings),
         onTap: () => context.push(AppRoutes.settings),
+      ),
+      ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: TFSpace.xxl),
+        trailing: const Icon(Symbols.chevron_right),
+        dense: true,
+        leading: const Icon(Icons.flag_outlined),
+        title: Text(l10n.reportMine),
+        onTap: () => showMyReports(context),
       ),
       ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 24),

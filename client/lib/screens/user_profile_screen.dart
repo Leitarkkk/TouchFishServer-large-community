@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/reports.dart';
 import '../theme/tokens.dart';
 import '../models/user_profile.dart';
 import '../widgets/markdown_renderer.dart';
@@ -10,12 +13,14 @@ import '../widgets/account/profile_picture.dart';
 import '../services/api/tf_api_client.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_state.dart';
+import '../services/chat_data_service.dart';
 import '../services/feature_flags.dart';
 import '../services/snackbar_service.dart';
 import '../utils/talker.dart';
 import '../utils/format.dart';
 import '../utils/clipboard_utils.dart';
 import '../widgets/text_entry_dialog.dart';
+import '../widgets/request_quiz.dart';
 import '../widgets/ui/loading_indicator.dart';
 
 /// TFSize.contentMaxWidth 对齐
@@ -153,6 +158,31 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         message,
       );
       if (!mounted) return;
+      final quiz = result.challenge;
+      if (quiz != null) {
+        final submission = await showRequestQuiz(context, quiz);
+        if (!mounted || submission == null) return;
+        final reply = await TfApiClient.instance.answerRequest(
+          myUid,
+          password,
+          target: targetUid,
+          isGroup: false,
+          submission: submission,
+        );
+        if (!mounted) return;
+        final snackbar = TouchFishSnackbarService.instance;
+        if (reply == null || reply['error'] != null || reply['pending'] is! bool) {
+          snackbar.show(requestQuizError(l10n, reply?['error'], l10n.userProfileFriendRequestFailed));
+        } else if (reply['pending'] == true) {
+          snackbar.show(l10n.requestQuizPending);
+        } else {
+          setState(() => _isFriend = true);
+          ChatDataService.instance.addFriendToContacts(targetUid);
+          unawaited(ChatDataService.instance.loadContactsAndRooms());
+          snackbar.show(l10n.requestQuizFriendSuccess);
+        }
+        return;
+      }
       final blocked = result.errorCode == 'FRIEND_BLOCKED';
       TouchFishSnackbarService.instance.show(
         result.ok
@@ -161,8 +191,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ? (_isBlocked == true
                   ? l10n.friendRequestBlockedByMe
                   : l10n.friendRequestBlocked)
-            : l10n.userProfileFriendRequestFailed,
+            : requestQuizError(l10n, result.errorCode, l10n.userProfileFriendRequestFailed),
       );
+    } catch (_) {
+      if (mounted) {
+        TouchFishSnackbarService.instance.show(l10n.userProfileFriendRequestFailed);
+      }
     } finally {
       if (mounted) setState(() => _isAddingFriend = false);
     }
@@ -282,6 +316,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   TouchFishSnackbarService.instance.show('Share ${profile.username}');
                 },
               ),
+              if (AuthState.instance.uid?.toString() != profile.uid)
+                IconButton(
+                  tooltip: l10n.reportUser,
+                  icon: const Icon(Icons.flag_outlined),
+                  onPressed: () => showReport(
+                    context,
+                    ReportTarget.user(int.parse(widget.userId)),
+                  ),
+                ),
               if (AuthState.instance.uid?.toString() != profile.uid)
                 PopupMenuButton<String>(
                   onSelected: (value) {

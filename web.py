@@ -27,6 +27,7 @@ from db import *
 from db.group import JOIN_POLICIES
 from db.sticker import StickerQuotaExceeded
 from db.punishments import PUNISHMENT_KINDS
+import reports_api
 from db.user import (
     USERS_COL_PUBLIC_EMAIL,
     USERS_COL_SHOW_READ_STATUS,
@@ -40,6 +41,8 @@ import announcements
 import jwt_tool
 import jwt_keys
 import invite_codes
+import request_challenges
+import community_license
 from crypto import generate_rsa_keys, return_app_route
 from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
@@ -57,6 +60,7 @@ from datetime import datetime
 from file_types import IMAGE_TYPES, detect_file_type, is_valid_file_hash, mime_from_name
 import oss_store
 import external_auth_providers
+import admin_analysis
 from sync_limits import SYNC_MAX_LIMIT, parse_sync_missing_sequences
 from error_codes import legacy_bool_text
 
@@ -224,7 +228,7 @@ def show_online_status_visible(row) -> bool:
     value = row[index] if len(row) > index else 1
     return value is None or bool(value)
 
-def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, forum_cursor, file_cursor, notification_cursor, messages_cursor, group_cursor, instant_contact, sticker_cursor=None, jwt_secret=None, jwt_key_store=None, tickets_cursor=None, punishments_cursor=None, invite_cursor=None):
+def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, forum_cursor, file_cursor, notification_cursor, messages_cursor, group_cursor, instant_contact, sticker_cursor=None, jwt_secret=None, jwt_key_store=None, tickets_cursor=None, punishments_cursor=None, invite_cursor=None, reports_cursor=None):
     """
     pri 是 cryptography 库的私钥对象
     pub_pem 是二进制 pem 文件路径
@@ -234,6 +238,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
     jwt_key_store 是本服非对称签名密钥环（不传时自动创建）
     """
     app = Flask(__name__)
+    community_license.bind(port_api, pub_pem, app=app)
     jwt_secret = jwt_tool.load_secret(port_api) if jwt_secret is None else jwt_secret
     if jwt_key_store is None:
         jwt_key_store = jwt_keys.KeyStore("res/{}/secret".format(port_api))
@@ -665,10 +670,11 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/message/send", "/message/redirect", "/message/recall",
         "/chat/preferences/update",
         # 好友关系
-        "/friend/add_friend", "/friend/deal_ship",
+        "/friend/add_friend", "/friend/deal_ship", "/friend/answer", "/friend/questions/update",
         "/friend/block", "/friend/unblock",
         # 群
         "/group/create_group", "/group/update_settings", "/group/delete_group",
+        "/group/questions/update", "/group/join/answer",
         "/group/join", "/group/invite", "/group/invite_member",
         "/group/handle_join_request", "/group/leave", "/group/remove_member",
         "/group/add_admin", "/group/remove_admin", "/group/transfer_owner",
@@ -709,6 +715,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/auth/manage/update", "/auth/manage/signing_keys/rotate",
         "/auth/change_auth", "/auth/server_settings/update",
         "/admin/invite_codes/create", "/admin/invite_codes/revoke",
+        "/admin/ai/summary",
+        "/report/create", "/admin/reports/handle",
         "/punishment/create", "/punishment/revoke", "/ticket/handle",
         "/announcement/upload_announcement", "/announcement/edit_announcement",
         "/announcement/delete_announcement",
@@ -1060,8 +1068,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             result.append(item)
         return result or default_stun
 
-    def serialize_server_settings(cfg, include_manage=False):
+    def serialize_server_settings(cfg, include_manage=False, license_info=None):
         ret = {
+            "license" : license_info or community_license.public_info(),
             "server_name" : cfg.get("server_name", "TouchFish"),
             "port_api" : port_api,
             "port_tcp" : port_tcp,
@@ -3813,6 +3822,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return None, {"success": False, "error": "forbidden"}
         return operator, None
 
+    admin_analysis.register(app, api, resolve_auth, _is_http_plaintext_allowed,
+                            read_config, messages_cursor, group_cursor, user_cursor)
+
     @api("/admin/invite_codes/create", methods=["POST"])
     def invite_codes_create(req):
         operator, auth_err = _invite_root(req)
@@ -4163,7 +4175,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             {"uid": row[0], "username": row[1]} for row in rows if row[0] != uid
         ], ensure_ascii=False)
 
-    _info_cache = [(0.0, None, None)]
+    _info_cache = [(0.0, None, None, None)]
 
     @app.route("/info")
     def info():
@@ -4173,19 +4185,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             mtime = os.path.getmtime(cfg_path)
         except OSError:
             mtime = None
-        cached_ts, cached_mtime, cached_body = _info_cache[0]
+        license_info = community_license.public_info()
+        cached_ts, cached_mtime, cached_license, cached_body = _info_cache[0]
         if (
             cached_body is None
+            or license_info != cached_license
             or (now - cached_ts) >= 2.0
             or (mtime is not None and cached_mtime != mtime)
         ):
-            cached_body = json.dumps(serialize_server_settings(read_config()), ensure_ascii=False)
-            _info_cache[0] = (now, mtime, cached_body)
+            settings = serialize_server_settings(read_config(), license_info=license_info)
+            cached_body = json.dumps(settings, ensure_ascii=False)
+            _info_cache[0] = (now, mtime, license_info, cached_body)
         return Response(
             cached_body,
             status=200,
             mimetype="application/json",
-            headers={"Cache-Control": "public, max-age=2"},
+            headers={"Cache-Control": "no-store" if license_info["issuer"] else "public, max-age=2"},
         )
 
     def _etag_matches(if_none_match, etag):
@@ -4924,20 +4939,22 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         pid = req["pid"]
         if not verify_user(uid, password):
             return bool_res()[False]
+        return bool_res()[remove_post_as(uid, fid, pid)]
+
+    def remove_post_as(uid, fid, pid):
         forum_info = query_forum(fid)
         post_info = query_post(fid, pid)
         if not forum_info or not post_info:
-            return bool_res()[False]
-        creater = forum_info[0][2]
+            return False
         creater_post = post_info[0][3] # 好像 3 是 creater
         user_row = get_user_row(uid)
         if user_row is None:
-            return bool_res()[False]
+            return False
         user_stat = user_row[4]
         forum_role = forum_cursor.get_member_role(fid, uid)
         if not (user_stat in ["admin", "root"] or uid == creater_post or
                 (forum_role is not None and forum_role >= 50)):
-            return bool_res()[False]
+            return False
         attachment_references = forum_cursor.get_file_reference_rows(fid=fid, pid=pid)
         forum_cursor.delete_post(fid, pid)
         for hashes, source_type, source_id, _ in attachment_references:
@@ -4948,7 +4965,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 "你的帖子《{}》已被其他用户删除。".format(post_info[0][2]),
                 sender=uid, meta={"fid": fid, "pid": pid}
             )
-        return bool_res()[True]
+        return True
 
     @api("/forum/pin_post", methods=["POST"], feature=("forum",))
     def pin_post(req):
@@ -5734,6 +5751,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         password = req["password"]
         if not verify_user(uid, password):
             return bool_res()[False]
+        return issue_punishment(uid, req)
+
+    def issue_punishment(uid, req):
         if punishments_cursor is None or not _is_manager(uid):
             return bool_res()[False]
         try:
@@ -7241,52 +7261,6 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 })
         return json.dumps({"members": members, "settings": settings}, ensure_ascii=False)
 
-    @api("/group/join", methods=['POST'], feature=("chat", "group_chat"))
-    def join_group(req):
-        uid = req["uid"]
-        password = req["password"]
-        gid = req["gid"]
-        if not verify_user(uid, password):
-            return json.dumps({"success": False, "error": "auth_failed"})
-        user_row = get_user_row(uid)
-        if user_row is None:
-            return json.dumps({"success": False, "error": "invalid_request"})
-        user_stat = user_row[4]
-        if user_stat in _BLOCKED_STATS:
-            return json.dumps({"success": False, "error": "banned"})
-        settings = group_cursor.get_group_settings(gid)
-        if not settings:
-            return json.dumps({"success": False, "error": "not_found"})
-        if group_cursor.is_member(gid, uid):
-            return json.dumps({"success": False, "error": "conflict"})
-        max_len = read_config().get("max_request_message_length", 200)
-        request_message = str(req.get("message", "") or "").strip()
-        if max_len > 0 and len(request_message) > max_len:
-            return json.dumps({"success": False, "error": "request_message_too_long"})
-        # 加入策略
-        policy = settings["join_policy"]
-        if policy == "open":
-            succeeded = group_cursor.add_member(gid, uid)
-            if succeeded:
-                return json.dumps({"pending": False})
-            return json.dumps({"success": False, "error": "unavailable"})
-        if policy == "approval":
-            members = group_cursor.get_member_uids(gid)
-            cfg = read_config()
-            limit = cfg.get("single_group_max_people", 200)
-            if limit != -1 and len(members) >= limit:
-                return json.dumps({"success": False, "error": "conflict"})
-            joined = group_cursor.request_join(gid, uid, message=request_message)
-            rid, request_created = joined if isinstance(joined, tuple) else (joined, True)
-            if request_created:
-                reviewers = [settings["creater"]] + group_cursor.get_admin_uids(gid)
-                run_notification_side_effect("group.join.request",
-                    lambda: notify_users(reviewers, "group.join.request",
-                        "新的入群申请", "{} 申请加入群 {}。".format(format_user_display(uid), settings["groupname"]),
-                        sender=uid, meta={"gid": gid, "rid": rid, "message": request_message}))
-            return json.dumps({"rid": rid, "pending": True})
-        return json.dumps({"success": False, "error": "forbidden"})
-
     @api("/group/invite", methods=['POST'], feature=("chat", "group_chat"))
     def invite_to_group(req):
         uid = req["uid"]
@@ -8049,6 +8023,9 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             return json.dumps({"success": False, "error": "invalid_request"})
         if not verify_user(uid, password):
             return json.dumps({"success": False, "error": "auth_failed"})
+        return recall_as(uid, mid)
+
+    def recall_as(uid, mid):
         operator = get_user_row(uid)
         message = messages_cursor.get_message(mid, include_recalled_original=True)
         if operator is None or message is None:
@@ -8449,35 +8426,6 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
             "ts": int(time.time() * 1000),
         }, ensure_ascii=False)
 
-    @api("/friend/add_friend", methods=['POST'], feature=("chat", "friend_request"))
-    def add_friend(req):
-        uid = req["uid"]
-        password = req["password"]
-        added = req["added"]
-        req_word = str(req.get("req_word", "") or "").strip()
-        if not verify_user(uid, password):
-            return json.dumps({"success": False, "error": "auth_failed"})
-        if not user_cursor.uid_query(added):
-            return json.dumps({"success": False, "error": "not_found"})
-        max_len = read_config().get("max_request_message_length", 200)
-        if max_len > 0 and len(req_word) > max_len:
-            return json.dumps({"success": False, "error": "request_message_too_long"})
-        result = user_cursor.pending_friend(uid, added, uid, message=req_word)
-        if result == 'blocked':
-            return json.dumps({"success": False, "error": "friend_blocked"})
-        if result in ('created', 'flipped'):
-            if result == 'flipped':
-                # 对方已有一条旧申请通知，翻转后它不再可处理，先清掉再发新的
-                try:
-                    notification_cursor.delete_events_by_sender(added, "friend.request", uid)
-                except Exception as e:
-                    print("[WARN] add_friend 清理旧申请通知失败: {}".format(e))
-            notify_user(added, "friend.request", "新的好友申请",
-                        "{} 请求添加你为好友。".format(format_user_display(uid)),
-                        sender=uid, meta={"message": req_word})
-        # 'updated' 不重发通知；'created'/'flipped' 返回成功；None（已是好友）返回失败
-        return bool_res()[result is not None]
-
     @api("/friend/requests", methods=['POST'])
     def friend_requests(req):
         """查看发给当前用户的待处理好友申请（含最新留言）"""
@@ -8672,6 +8620,13 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 print("[WARN] deal_ship 清理 friend.request 通知失败: {}".format(e))
         return bool_res()[succeeded]
     
+    request_challenges.register(
+        api, group_cursor, jwt_secret, verify_user, get_user_row, read_config,
+        notify_users, format_user_display, run_notification_side_effect,
+        user_cursor, notification_cursor, notify_user)
+    if reports_cursor is not None:
+        reports_api.register(api, reports_cursor, user_cursor, messages_cursor, group_cursor,
+                             forum_cursor, _is_manager, issue_punishment, recall_as, remove_post_as)
     return app
 
 # pri, pub, pri_pem, pub_pem, has = generate_rsa_keys()

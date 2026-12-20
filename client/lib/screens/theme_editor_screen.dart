@@ -75,6 +75,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
   int _cornerRadius = 20;
   TfMotionMode _motionMode = TfMotionMode.full;
   Map<String, dynamic>? _lottie;
+  TfServerLicense? _license;
   int _version = 0;
   bool _isLoading = true;
   bool _isSaving = false;
@@ -124,6 +125,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
       if (!mounted || settings == null) return;
       _applyConfigToFields(settings.theme);
       _version = settings.themeVersion;
+      _license = settings.license;
     } catch (e, stackTrace) {
       talker.error('ThemeEditorScreen._loadTheme failed', e, stackTrace);
     } finally {
@@ -186,6 +188,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
   }
 
   void _applyPreset(TfThemePreset preset) {
+    if (!_canManage || _isSaving) return;
     final config = preset.config;
     setState(() {
       _baseConfig = _baseConfig.copyWith(colors: config.colors);
@@ -447,24 +450,9 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                 const SizedBox(height: 16),
                 _buildSection(
                   title: l10n.adminThemePresets,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final preset in buildTfThemePresets())
-                        ActionChip(
-                          avatar: CircleAvatar(
-                            backgroundColor:
-                                parseThemeHexColor(
-                                  preset.config.colors.primary,
-                                ) ??
-                                Theme.of(context).colorScheme.primary,
-                            radius: 10,
-                          ),
-                          label: Text(_presetLabel(l10n, preset.id)),
-                          onPressed: () => _applyPreset(preset),
-                        ),
-                    ],
+                  child: ThemePresetPicker(
+                    license: _license,
+                    onSelected: _applyPreset,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -768,17 +756,6 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
     );
   }
 
-  String _presetLabel(AppLocalizations l10n, String id) {
-    return switch (id) {
-      'ocean' => l10n.adminThemePresetOcean,
-      'forest' => l10n.adminThemePresetForest,
-      'sunset' => l10n.adminThemePresetSunset,
-      'sakura' => l10n.adminThemePresetSakura,
-      'mono' => l10n.adminThemePresetMono,
-      _ => l10n.adminThemePresetDefault,
-    };
-  }
-
   Widget _buildSection({required String title, required Widget child}) {
     return Card(
       margin: EdgeInsets.zero,
@@ -902,6 +879,77 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Presets are shortcuts, not a restriction on editing or loading colors.
+class ThemePresetPicker extends StatefulWidget {
+  const ThemePresetPicker({
+    super.key,
+    required this.license,
+    required this.onSelected,
+  });
+
+  final TfServerLicense? license;
+  final ValueChanged<TfThemePreset> onSelected;
+
+  @override
+  State<ThemePresetPicker> createState() => _ThemePresetPickerState();
+}
+
+class _ThemePresetPickerState extends State<ThemePresetPicker> {
+  bool _checking = false;
+  bool _unavailable = false;
+
+  Future<void> _select(TfThemePreset preset) async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    // Settings may have been open past expiry. Ask only the selected server.
+    final info = await TfApiClient.instance.fetchServerInfo();
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _unavailable = info?.license?.themePresets != true;
+    });
+    if (!_unavailable && widget.license?.themePresets == true) {
+      widget.onSelected(preset);
+    }
+  }
+
+  String _presetLabel(AppLocalizations l10n, String id) {
+    return switch (id) {
+      'ocean' => l10n.adminThemePresetOcean,
+      'forest' => l10n.adminThemePresetForest,
+      'sunset' => l10n.adminThemePresetSunset,
+      'sakura' => l10n.adminThemePresetSakura,
+      'mono' => l10n.adminThemePresetMono,
+      _ => l10n.adminThemePresetDefault,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    if (_unavailable || widget.license?.themePresets != true) {
+      return Text(l10n.adminThemePresetsLocked);
+    }
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final preset in buildTfThemePresets())
+          ActionChip(
+            avatar: CircleAvatar(
+              backgroundColor:
+                  parseThemeHexColor(preset.config.colors.primary) ??
+                  Theme.of(context).colorScheme.primary,
+              radius: 10,
+            ),
+            label: Text(_presetLabel(l10n, preset.id)),
+            onPressed: _checking ? null : () => _select(preset),
+          ),
+      ],
     );
   }
 }

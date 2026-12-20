@@ -4,7 +4,7 @@
 
 ## 初始化
 
-在仓库根目录以独立低权限账号操作，Python 3.10+。项目已有 `requirements.txt`；只部署目录时仅需下列依赖和 `directory_service/`、`invite_codes.py`。数据库和私钥放在 Web 根目录之外，不与社区共享。示例使用 POSIX shell：
+在仓库根目录以独立低权限账号操作，Python 3.10+。项目已有 `requirements.txt`；只部署目录时仅需下列依赖和 `directory_service/`、`invite_codes.py`、`community_license.py`。数据库和私钥放在 Web 根目录之外，不与社区共享。示例使用 POSIX shell：
 
 ```sh
 python3 -m venv .venv
@@ -62,8 +62,8 @@ flutter build apk --release \
 2. 先发布重叠信任的客户端：上面的第二个参数改为 `--dart-define="TOUCHFISH_DIRECTORY_KEYS=$DIR_KEY,$NEXT_KEY"`。确认覆盖率并用新旧签名分别测试。
 3. 将服务重启为 `tfd serve --key "$STATE/next.pem"`；每份记录只有一个签名。旧版仅信任旧钥的客户端将不能按码解析，直连仍可用。过渡后发布仅信任新钥的版本并安全退役旧钥。泄露时不要保留受损钥的重叠期，应立即换钥并更新客户端信任集。**目录换钥不更改社区 RSA 绑定**；社区地址或密钥变化必须交由用户确认。
 
-## 可选列表策略与验证
+## 列表授权与验证
 
-如需由本地策略（例如授权模块）限制列出，在自定义 WSGI 入口调用 `directory_service.create_app(db_path, signing_key, listing_allowed=policy)`；`signing_key` 为 Ed25519 私钥对象。`policy(record: dict) -> bool` 在每个已审核且主动列出的候选上调用，入参仅有 `code,name,icon,base_url,public_key,api_min_version`，只接受 `True`，异常使整页返回 503。使用快速本地判断，不在回调中请求社区或写数据库；它不参与按码解析和直连。内置 CLI 无附加策略，默认仍要求逐条审核并主动列出。
+内置 CLI 与默认 WSGI 工厂仅列出已审核、主动 `--listed` 且具有[有效 Pro 证明](community_license.md)的社区。目录运营者须独立配置 `TOUCHFISH_LICENSE_PUBLIC_KEY` 和 `TOUCHFISH_DIRECTORY_LICENSES`。证明缺失、过期或与社区的公钥、地址不匹配时，该条目不显示；不影响按码解析和直连。策略异常时整页返回 503。
 
 仓库根目录运行 `python -m pytest tests/test_directory.py`（另需 pytest），`client/` 中运行 `flutter test test/directory_resolver_test.dart`，两端共用同一个[测试向量](api/directory-v1.json)。

@@ -24,6 +24,7 @@ import '../screens/forum_section_shell.dart';
 import '../screens/forum_detail_screen.dart';
 import '../screens/forum_post_detail_screen.dart';
 import '../screens/admin_screen.dart';
+import '../screens/admin_summary_screen.dart';
 import '../screens/account_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/pending_forums_screen.dart';
@@ -78,6 +79,7 @@ class AppRoutes {
   static const String adminDefaultAssets = '/admin/default-assets';
   static const String adminServerSettings = '/admin/server-settings';
   static const String adminTheme = '/admin/theme';
+  static const String adminSummary = '/admin/ai/summary';
   static const String adminTickets = '/admin/tickets';
   static const String tickets = '/tickets';
   static const String adminAccountManagement = '/admin/account-management';
@@ -149,6 +151,7 @@ class AppRoutes {
     adminDefaultAssets,
     adminServerSettings,
     adminTheme,
+    adminSummary,
     adminAccountManagement,
   ];
 
@@ -885,6 +888,17 @@ class AppRoutes {
                         context,
                         state,
                         const ThemeEditorScreen(),
+                      ),
+                    ),
+                    GoRoute(
+                      path: adminSummary,
+                      redirect: (context, state) => AuthState.instance.isAdmin
+                          ? null
+                          : AppRoutes.account,
+                      pageBuilder: (context, state) => _mainSectionPage(
+                        context,
+                        state,
+                        const AdminSummaryScreen(),
                       ),
                     ),
                     GoRoute(

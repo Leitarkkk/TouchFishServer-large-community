@@ -42,6 +42,71 @@ class AppLocalizationsOch extends AppLocalizations {
   String get communityLocked => '公鑰未得，請復試密存。';
 
   @override
+  String get requestGroupQuestions => '入羣之問';
+
+  @override
+  String get requestFriendQuestions => '結友之問';
+
+  @override
+  String get requestQuestionsHelp => '至多五問，盡對則許之，盡刪則循舊例。';
+
+  @override
+  String get requestQuestionAdd => '增問';
+
+  @override
+  String get requestQuestionRemove => '刪問';
+
+  @override
+  String get requestQuestionUp => '上移';
+
+  @override
+  String get requestQuestionDown => '下移';
+
+  @override
+  String get requestQuestionPrompt => '問';
+
+  @override
+  String get requestQuestionKeep => '空之則留舊答';
+
+  @override
+  String get requestQuestionCase => '大小寫不拘';
+
+  @override
+  String get requestQuizTitle => '驗問';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '尚可試 $count 次';
+  }
+
+  @override
+  String get requestQuizDescription => '盡對則許之，否則待人審之。';
+
+  @override
+  String get requestQuizSubmit => '呈答';
+
+  @override
+  String get requestQuizManual => '請人審之';
+
+  @override
+  String get requestQuizRequired => '請書一至二百字';
+
+  @override
+  String get requestQuizAnswer => '答';
+
+  @override
+  String get requestQuizExpired => '題已易或逾時，請復申。';
+
+  @override
+  String get requestQuizLimit => '試次已盡，請半時辰後復試。';
+
+  @override
+  String get requestQuizPending => '已呈待審';
+
+  @override
+  String get requestQuizFriendSuccess => '已結為友';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -2792,6 +2857,12 @@ class AppLocalizationsOch extends AppLocalizations {
   String get aboutAppInfoSection => '應用之資';
 
   @override
+  String get aboutServerLicense => '伺服器之授權';
+
+  @override
+  String get aboutLicenseIssuer => '授權者';
+
+  @override
   String get aboutPackageName => '包名';
 
   @override
@@ -4382,6 +4453,60 @@ class AppLocalizationsOch extends AppLocalizations {
 
   @override
   String get ticketReport => '糾舉';
+
+  @override
+  String get reportMessage => '糾舉訊息';
+
+  @override
+  String get reportUser => '糾舉此人';
+
+  @override
+  String get reportPost => '糾舉此文';
+
+  @override
+  String get reportDetails => '詳情（可略）';
+
+  @override
+  String get reportDefaultReason => '言行失當';
+
+  @override
+  String get reportSubmitted => '已呈糾舉';
+
+  @override
+  String get reportMine => '吾之糾舉';
+
+  @override
+  String get reportEmpty => '尚無糾舉';
+
+  @override
+  String get reportPending => '待審';
+
+  @override
+  String get reportDismissed => '未納';
+
+  @override
+  String get reportMore => '覽舊舉';
+
+  @override
+  String get reportLoadFailed => '未得糾舉之錄';
+
+  @override
+  String get reportQueue => '審舉';
+
+  @override
+  String get reportManual => '待人審';
+
+  @override
+  String get reportDismiss => '不納';
+
+  @override
+  String get reportAudit => '匯出審處之錄';
+
+  @override
+  String get reportAuditUser => '所處者 UID（可略）';
+
+  @override
+  String get reportAuditLimit => '所錄過繁，請縮其限。';
 
   @override
   String get ticketReportDesc => '糾舉違規之內容或人';
@@ -6414,6 +6539,71 @@ class AppLocalizationsOch extends AppLocalizations {
   String get labelColon => '：';
 
   @override
+  String get adminSummary => '群談綜要';
+
+  @override
+  String get adminSummaryDescription => '覽群中所議、所疑與所憂。';
+
+  @override
+  String get adminSummaryPrivacy => '作綜要將傳群中之言於此服所設之智算者。其言宜核而後行。';
+
+  @override
+  String get adminSummaryDay => '一日';
+
+  @override
+  String get adminSummaryWeek => '七日';
+
+  @override
+  String get adminSummaryMonth => '三十日';
+
+  @override
+  String get adminSummaryGenerate => '作綜要';
+
+  @override
+  String get adminSummaryInvalidGroup => '請正書群號。';
+
+  @override
+  String get adminSummaryQueued => '待次';
+
+  @override
+  String get adminSummaryRunning => '方輯其要…';
+
+  @override
+  String get adminSummaryDisabled => '此服未啟智算綜要。';
+
+  @override
+  String get adminSummaryQuota => '此服今日綜要之額已盡。';
+
+  @override
+  String get adminSummaryFailed => '綜要未成，請稍後再試。';
+
+  @override
+  String get adminSummaryEmpty => '此期未有文字之訊。';
+
+  @override
+  String get adminSummaryCached => '沿用近時所作';
+
+  @override
+  String adminSummaryCount(int count) {
+    return '已閱 $count 訊';
+  }
+
+  @override
+  String get adminSummaryTopics => '所議';
+
+  @override
+  String get adminSummaryQuestions => '所疑';
+
+  @override
+  String get adminSummarySentiment => '群情';
+
+  @override
+  String get adminSummaryRisks => '所憂';
+
+  @override
+  String get adminSummarySuggestions => '所薦';
+
+  @override
   String get adminThemeEditor => '主題與歡迎頁';
 
   @override
@@ -6421,6 +6611,9 @@ class AppLocalizationsOch extends AppLocalizations {
 
   @override
   String get adminThemePresets => '預設';
+
+  @override
+  String get adminThemePresetsLocked => '預設須得 Pro 之許，仍可自行調色改式。';
 
   @override
   String get adminThemePresetDefault => '預設紫';

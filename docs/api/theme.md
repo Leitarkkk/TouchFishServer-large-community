@@ -80,6 +80,8 @@
 `/auth/server_settings/query` 同样返回上述管理字段；公开的 `/info` 不下发 `theme`
 （避免把 Lottie 等大字段带进高频轮询）。
 
+[离线授权](../community_license.md)只控制快捷预设入口（`license.features.theme_presets`），不改变以上读写规则。授权到期时已保存的颜色、圆角、文案等不重置，root 仍可手工调整、保存。
+
 ## 校验规则（TF-031）
 
 | 字段 | 规则 |

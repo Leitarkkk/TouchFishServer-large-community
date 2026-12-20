@@ -266,7 +266,9 @@ TFV5 群聊系统支持创建群组、成员管理、管理员管理、入群审
 `<request_message>`（可选）为申请留言，长度上限为服务器配置 `max_request_message_length`（默认 200），
 超长返回 `request_message_too_long`。重复申请时只更新最新留言与时间，不新增申请记录。
 
-返回：
+若已配置[验证问题](challenges.md)，返回 `challenge` 与 `questions`，须调用 `/group/join/answer` 提交答案或转人工审核。
+
+未配置题目时返回：
 - `join_policy = open`：直接加入成功返回 `{"pending": false}`。
 - `join_policy = approval`：创建入群申请，返回 `{"rid": <rid>, "pending": true}`。群主和所有管理员会收到 `group.join.request` 通知（通知 meta 携带 `message`）。
 - 失败返回 JSON 错误对象 `{"success": false, "error": "<错误码>"}`（**仅当请求声明了 `detail_error: true`**，未声明时按[错误文档](errors.md)回 bool 接口的纯文本）：`auth_failed` / `banned` / `not_found`（群不存在）/
@@ -540,7 +542,8 @@ TFV5 群聊系统支持创建群组、成员管理、管理员管理、入群审
 - `group.deleted` — 群聊被解散
 - `group.left` — 当前账户在另一会话主动退出群聊
 - `group.owner.transferred` — 被转让为群主
-- `group.join.request` — 收到新的入群申请（发送给群主）
+- `group.join.request` — 收到新的入群申请（发送给群主与管理员）
+- `group.join.auto` — 答题成功自动入群（发送给群主与管理员）
 - `group.join.approved` — 入群申请被通过（发送给申请人）
 - `group.invited` — 被邀请加入群聊（无需审核直接加入时）
 - `group.invited.pending` — 被邀请加入群聊，等待审核

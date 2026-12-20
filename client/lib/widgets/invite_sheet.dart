@@ -171,6 +171,7 @@ class _InviteSheetState extends State<InviteSheet> {
                             notification.groupEventGid != null &&
                                 notification.groupRequestRid == null &&
                                 (notification.event == 'group.invited' ||
+                                    notification.event == 'group.join.auto' ||
                                     notification.event == 'group.join.approved')
                             ? () => _openGroup(notification.groupEventGid!)
                             : null,

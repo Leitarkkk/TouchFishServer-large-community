@@ -46,6 +46,74 @@ class AppLocalizationsEn extends AppLocalizations {
   String get communityLocked => 'Pin unavailable — retry secure storage';
 
   @override
+  String get requestGroupQuestions => 'Group entry questions';
+
+  @override
+  String get requestFriendQuestions => 'Friend request questions';
+
+  @override
+  String get requestQuestionsHelp =>
+      'Set up to five questions. Correct answers grant automatic approval. Remove all questions to restore the usual policy.';
+
+  @override
+  String get requestQuestionAdd => 'Add question';
+
+  @override
+  String get requestQuestionRemove => 'Remove question';
+
+  @override
+  String get requestQuestionUp => 'Move up';
+
+  @override
+  String get requestQuestionDown => 'Move down';
+
+  @override
+  String get requestQuestionPrompt => 'Question';
+
+  @override
+  String get requestQuestionKeep => 'Leave blank to keep the current answer';
+
+  @override
+  String get requestQuestionCase => 'Ignore case';
+
+  @override
+  String get requestQuizTitle => 'Verification questions';
+
+  @override
+  String requestQuizAttempts(Object count) {
+    return '$count attempts remaining';
+  }
+
+  @override
+  String get requestQuizDescription =>
+      'Answer all questions correctly for automatic approval. Otherwise your request goes to manual review.';
+
+  @override
+  String get requestQuizSubmit => 'Submit answers';
+
+  @override
+  String get requestQuizManual => 'Request manual review';
+
+  @override
+  String get requestQuizRequired => 'Enter 1–200 characters';
+
+  @override
+  String get requestQuizAnswer => 'Answer';
+
+  @override
+  String get requestQuizExpired =>
+      'These questions expired or changed. Please start again.';
+
+  @override
+  String get requestQuizLimit => 'Attempt limit reached. Try again in an hour.';
+
+  @override
+  String get requestQuizPending => 'Sent for manual review';
+
+  @override
+  String get requestQuizFriendSuccess => 'You are now friends';
+
+  @override
   String get appName => 'TouchFish';
 
   @override
@@ -2936,6 +3004,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutAppInfoSection => 'Application Information';
 
   @override
+  String get aboutServerLicense => 'Server license';
+
+  @override
+  String get aboutLicenseIssuer => 'Issued by';
+
+  @override
   String get aboutPackageName => 'Package Name';
 
   @override
@@ -4597,6 +4671,60 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ticketReport => 'Report';
+
+  @override
+  String get reportMessage => 'Report message';
+
+  @override
+  String get reportUser => 'Report user';
+
+  @override
+  String get reportPost => 'Report post';
+
+  @override
+  String get reportDetails => 'Details (optional)';
+
+  @override
+  String get reportDefaultReason => 'Inappropriate content or behavior';
+
+  @override
+  String get reportSubmitted => 'Report submitted';
+
+  @override
+  String get reportMine => 'My reports';
+
+  @override
+  String get reportEmpty => 'No reports yet';
+
+  @override
+  String get reportPending => 'Pending review';
+
+  @override
+  String get reportDismissed => 'Dismissed';
+
+  @override
+  String get reportMore => 'Load older reports';
+
+  @override
+  String get reportLoadFailed => 'Could not load reports';
+
+  @override
+  String get reportQueue => 'Report queue';
+
+  @override
+  String get reportManual => 'Manual review';
+
+  @override
+  String get reportDismiss => 'Dismiss';
+
+  @override
+  String get reportAudit => 'Export audit log';
+
+  @override
+  String get reportAuditUser => 'Target UID (optional)';
+
+  @override
+  String get reportAuditLimit => 'Too many records. Narrow the filter.';
 
   @override
   String get ticketReportDesc => 'Report abusive content or users';
@@ -6772,6 +6900,76 @@ class AppLocalizationsEn extends AppLocalizations {
   String get labelColon => ': ';
 
   @override
+  String get adminSummary => 'Group summary';
+
+  @override
+  String get adminSummaryDescription =>
+      'Review topics, open questions and risks in a group conversation.';
+
+  @override
+  String get adminSummaryPrivacy =>
+      'Generating a summary sends group messages to the AI provider configured by your server. Check the result before acting on it.';
+
+  @override
+  String get adminSummaryDay => '24 hours';
+
+  @override
+  String get adminSummaryWeek => '7 days';
+
+  @override
+  String get adminSummaryMonth => '30 days';
+
+  @override
+  String get adminSummaryGenerate => 'Generate summary';
+
+  @override
+  String get adminSummaryInvalidGroup => 'Enter a valid group ID.';
+
+  @override
+  String get adminSummaryQueued => 'Queued';
+
+  @override
+  String get adminSummaryRunning => 'Summarizing…';
+
+  @override
+  String get adminSummaryDisabled =>
+      'AI summaries are disabled on this server.';
+
+  @override
+  String get adminSummaryQuota =>
+      'The server has reached its daily summary limit.';
+
+  @override
+  String get adminSummaryFailed =>
+      'Could not generate the summary. Try again later.';
+
+  @override
+  String get adminSummaryEmpty => 'No text messages in this period.';
+
+  @override
+  String get adminSummaryCached => 'Reused a recent task';
+
+  @override
+  String adminSummaryCount(int count) {
+    return 'Messages analyzed: $count';
+  }
+
+  @override
+  String get adminSummaryTopics => 'Topics';
+
+  @override
+  String get adminSummaryQuestions => 'Questions';
+
+  @override
+  String get adminSummarySentiment => 'Sentiment';
+
+  @override
+  String get adminSummaryRisks => 'Risks';
+
+  @override
+  String get adminSummarySuggestions => 'Suggestions';
+
+  @override
   String get adminThemeEditor => 'Theme & Welcome';
 
   @override
@@ -6780,6 +6978,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adminThemePresets => 'Presets';
+
+  @override
+  String get adminThemePresetsLocked =>
+      'Presets require Pro. You can still edit the theme manually.';
 
   @override
   String get adminThemePresetDefault => 'Default';

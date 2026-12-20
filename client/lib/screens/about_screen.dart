@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
+import '../services/api/tf_api_client.dart';
 import '../services/browser_service.dart';
 import '../l10n/app_localizations.dart';
 import '../constants/app_constants.dart';
@@ -31,6 +32,7 @@ class _AboutScreenState extends State<AboutScreen>
     version: AppConstants.defaultVersion,
     buildNumber: AppConstants.defaultBuildNumber,
   );
+  TfServerLicense? _serverLicense;
   bool _isLoading = true;
   String? _errorMessage;
   late AnimationController _rotationController;
@@ -45,6 +47,7 @@ class _AboutScreenState extends State<AboutScreen>
   void initState() {
     super.initState();
     _initPackageInfo();
+    _loadServerLicense();
     _loadEasterEggProgress();
     _rotationController = AnimationController(
       duration: const Duration(milliseconds: 500),
@@ -331,6 +334,11 @@ class _AboutScreenState extends State<AboutScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _loadServerLicense() async {
+    final license = (await TfApiClient.instance.fetchServerInfo())?.license;
+    if (mounted && license != null) setState(() => _serverLicense = license);
   }
 
   Future<void> _initPackageInfo() async {
@@ -883,6 +891,34 @@ class _AboutScreenState extends State<AboutScreen>
                       ),
 
                       const SizedBox(height: 16),
+
+                      if (_serverLicense case final license?) ...[
+                        _buildSection(
+                          context,
+                          title: l10n.aboutServerLicense,
+                          children: [
+                            _buildInfoItem(
+                              context,
+                              icon: Symbols.dns,
+                              label: l10n.aboutVersion,
+                              value: license.version,
+                            ),
+                            _buildInfoItem(
+                              context,
+                              icon: Symbols.verified,
+                              label: l10n.aboutLicenseIssuer,
+                              value: license.issuer ?? '—',
+                            ),
+                            _buildInfoItem(
+                              context,
+                              icon: Symbols.description,
+                              label: l10n.licensesLicenseType,
+                              value: license.edition,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Links Card
                       _buildSection(

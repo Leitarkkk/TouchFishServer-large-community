@@ -95,7 +95,7 @@ def test_dedicated_storage_refuses_unrelated_tables(tmp_path):
 def test_listing_requires_opt_in_and_approval_then_checks_policy(tmp_path):
     path = tmp_path / "directory.db"
     store = DirectoryStore(path)
-    client = create_app(path, KEY).test_client()
+    client = create_app(path, KEY, listing_allowed=lambda _: True).test_client()
     hidden = store.register(**FIELDS)
     store.approve(hidden)
     listed = store.register(**FIELDS, listed=True)
@@ -127,7 +127,7 @@ def test_list_cursor_is_stable_and_bounded(tmp_path, monkeypatch):
     codes = [store.register(**FIELDS, listed=True) for _ in range(3)]
     for code in codes:
         store.approve(code)
-    client = create_app(path, KEY).test_client()
+    client = create_app(path, KEY, listing_allowed=lambda _: True).test_client()
     page = client.get("/directory/list").json
     assert len(page["records"]) == 2
     end = client.get("/directory/list?after=" + page["next_after"]).json
@@ -227,7 +227,7 @@ def test_cli_operator_lifecycle_and_key_rotation(tmp_path):
         server_pem,
         "--listed",
     )
-    client = create_app(db, load_key(first)).test_client()
+    client = create_app(db, load_key(first), listing_allowed=lambda _: True).test_client()
     path = f"/directory/resolve/{code}"
     assert client.get(path).status_code == 404
     cli("approve", code)

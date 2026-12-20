@@ -596,6 +596,46 @@ class TfThemeSaveResult {
   );
 }
 
+/// Display metadata from the selected server, never proof of entitlement.
+class TfServerLicense {
+  final String version;
+  final String? issuer;
+  final String edition;
+  final bool themePresets;
+
+  const TfServerLicense._(
+    this.version,
+    this.issuer,
+    this.edition,
+    this.themePresets,
+  );
+
+  static TfServerLicense? parse(Object? raw) {
+    if (raw is! Map || raw['version'] != 'V5') return null;
+    final edition = raw['edition'];
+    if (edition != 'Community' && edition != 'Pro') return null;
+    final issuer = raw['issuer'];
+    if (issuer != null || edition == 'Pro') {
+      if (issuer is! String ||
+          issuer.isEmpty ||
+          issuer.trim() != issuer ||
+          issuer.runes.length > 80 ||
+          RegExp(
+            r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]',
+          ).hasMatch(issuer)) {
+        return null;
+      }
+    }
+    final features = raw['features'];
+    return TfServerLicense._(
+      raw['version'],
+      issuer,
+      edition,
+      edition == 'Pro' && features is Map && features['theme_presets'] == true,
+    );
+  }
+}
+
 class TfServerConfig {
   final bool captcha;
   final String captchaProvider;
@@ -662,6 +702,7 @@ class TfServerConfig {
   final List<Map<String, dynamic>> iceServers;
   final TfFeatureFlags features;
   final List<TfSettingSpec> settingsSpec;
+  final TfServerLicense? license;
 
   /// 主题配置（管理端查询 / 保存返回；公开 /info 不下发）
   final TfThemeConfig theme;
@@ -724,6 +765,7 @@ class TfServerConfig {
     this.iceServers = const [],
     this.features = const TfFeatureFlags(),
     this.settingsSpec = const [],
+    this.license,
     this.theme = TfThemeConfig.builtIn,
     this.themeVersion = 1,
     this.themeUpdatedBy,
@@ -797,6 +839,7 @@ class TfServerConfig {
     }
 
     return TfServerConfig(
+      license: TfServerLicense.parse(json['license']),
       captcha: json['captcha'] as bool? ?? false,
       captchaProvider: json['captcha_provider'] as String? ?? 'image',
       captchaSiteKey: json['captcha_site_key'] as String? ?? '',
@@ -1894,6 +1937,47 @@ class TfApiClient {
       talker.error('updateServerTheme failed', e);
       return TfThemeSaveResult.failure(code: 'networkError');
     }
+  }
+
+  Future<Map<String, dynamic>?> startAiSummary(
+    int uid,
+    String? password,
+    int gid,
+    int days,
+  ) async {
+    final result = await secretPost(
+      '/admin/ai/summary',
+      {'gid': gid, 'days': days},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
+  }
+
+  Future<Map<String, dynamic>?> pollAiSummary(
+    int uid,
+    String? password,
+    String jobId,
+  ) async {
+    final baseUrl = await getBaseUrl();
+    if (isJwtAuthActive && Uri.parse(baseUrl).scheme == 'https') {
+      final response = await _getRequest(
+        '$baseUrl/admin/ai/summary/${Uri.encodeComponent(jobId)}',
+        headers: {'Authorization': 'Bearer $_authToken'},
+      );
+      // Retry via secretPost for session refresh and TLS-terminating proxies.
+      if (response.statusCode != 401 && response.statusCode != 403) {
+        return _parseJsonMap(utf8.decode(response.bodyBytes));
+      }
+    }
+    // Never send credentials in a query string or a plaintext HTTP header.
+    final result = await secretPost(
+      '/admin/ai/summary/status',
+      {'job_id': jobId},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
   }
 
   Future<TfServerConfig?> queryServerSettings(int uid, String? password) async {
@@ -4099,7 +4183,55 @@ class TfApiClient {
 
   // friend
 
-  Future<({bool ok, String? errorCode})> addFriend(
+  /// Without a gid these edit the signed-in user's own friend questions.
+  Future<List<Map<String, dynamic>>?> requestQuestions(
+    int uid,
+    String password, {
+    int? gid,
+    List<Map<String, dynamic>>? update,
+  }) async {
+    final scope = gid == null ? 'friend' : 'group';
+    final result = await secretPost(
+      '/$scope/questions${update == null ? '' : '/update'}',
+      {'gid': ?gid, 'questions': ?update},
+      uid: uid,
+      password: password,
+    );
+    final data = _parseJsonMap(result);
+    final rows = data?['questions'];
+    if (data?['error'] != null || rows is! List || rows.length > 5) return null;
+    final questions = <Map<String, dynamic>>[];
+    for (final item in rows) {
+      if (item is! Map || item['qid'] is! String || item['prompt'] is! String ||
+          !const ['exact', 'ignore_case'].contains(item['match_mode'])) {
+        return null;
+      }
+      questions.add({
+        'qid': item['qid'],
+        'prompt': item['prompt'],
+        'match_mode': item['match_mode'],
+      });
+    }
+    return questions;
+  }
+
+  Future<Map<String, dynamic>?> answerRequest(
+    int uid,
+    String password, {
+    required int target,
+    required bool isGroup,
+    required Map<String, dynamic> submission,
+  }) async {
+    final result = await secretPost(
+      isGroup ? '/group/join/answer' : '/friend/answer',
+      {...submission, if (isGroup) 'gid': target else 'added': target},
+      uid: uid,
+      password: password,
+    );
+    return _parseJsonMap(result);
+  }
+
+  Future<({bool ok, String? errorCode, Map<String, dynamic>? challenge})> addFriend(
     int uid,
     String password,
     int targetUid,
@@ -4115,7 +4247,11 @@ class TfApiClient {
     final errorCode = data != null && data['error'] != null
         ? ApiError.fromResponse(data).code
         : null;
-    return (ok: _parseBool(result), errorCode: errorCode);
+    return (
+      ok: _parseBool(result),
+      errorCode: errorCode,
+      challenge: data?['challenge'] == null ? null : data,
+    );
   }
 
   Future<bool> dealFriendShip(

@@ -8,3 +8,4 @@ from db.sticker import *
 from db.tickets import *
 from db.punishments import *
 from db.invite import *
+from db.reports import ReportsDb
