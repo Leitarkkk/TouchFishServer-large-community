@@ -106,7 +106,10 @@ def return_app_route(app, pri, auth_resolver=None, feature_checker=None, plainte
                             ret = func(content, *wrapper_args, **wrapper_kwargs)
                             if legacy and isinstance(ret, dict) and "token" not in ret:
                                 ret = dict(ret)
-                                ret["note"] = LEGACY_NOTE
+                                if "note" not in ret:
+                                    ret["note"] = LEGACY_NOTE
+                                else:
+                                    ret["auth_note"] = LEGACY_NOTE
                     else:
                         ret = func(content, *wrapper_args, **wrapper_kwargs)
                     ret_status = 200
