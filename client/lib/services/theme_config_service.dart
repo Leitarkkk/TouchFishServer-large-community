@@ -81,7 +81,13 @@ class ThemeConfigService extends ChangeNotifier {
       final raw = prefs.getString(_cacheKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
-        if (decoded is Map && decoded['server'] == _serverKey) {
+        // A pre-M2 snapshot had no server stamp. Only the original migration
+        // owner can still read the unprefixed slot; never import a different
+        // explicit stamp, or reuse this exception for a new/pinned origin.
+        final legacyOwner = prefix == '' && CommunityService.instance.active != null;
+        if (decoded is Map &&
+            (decoded['server'] == _serverKey ||
+                (legacyOwner && !decoded.containsKey('server')))) {
           final map = Map<String, dynamic>.from(decoded);
           final cachedVersion = map['version'] is int
               ? map['version'] as int
@@ -104,6 +110,7 @@ class ThemeConfigService extends ChangeNotifier {
         }
       }
     } catch (e) {
+      if (generation != _refreshGeneration) return;
       talker.warning(
         'ThemeConfigService failed to read cache; using built-in theme',
         e,

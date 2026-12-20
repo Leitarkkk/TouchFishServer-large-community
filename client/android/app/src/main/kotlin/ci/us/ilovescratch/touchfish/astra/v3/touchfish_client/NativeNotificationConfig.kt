@@ -32,7 +32,7 @@ class NativeNotificationConfig private constructor(
         internal fun from(values: Map<String, *>, requiredScope: NotificationScope?): NativeNotificationConfig? {
             val communityId = values[COMMUNITY_ID] as? String
             val uid = values[UID] as? Long ?: return null
-            if (communityId.isNullOrBlank() || uid <= 0) return null
+            if (communityId.isNullOrBlank() || uid < 0) return null
             val scope = NotificationScope(communityId, uid)
             if (requiredScope != null && requiredScope != scope) return null
             val password = values[PASSWORD] as? String

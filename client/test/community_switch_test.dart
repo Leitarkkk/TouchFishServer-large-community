@@ -14,6 +14,7 @@ import 'package:touchfish_client/services/api/tf_api_client.dart';
 import 'package:touchfish_client/services/api/tf_crypto.dart';
 import 'package:touchfish_client/services/auth_state.dart';
 import 'package:touchfish_client/services/community_service.dart';
+import 'package:touchfish_client/services/community_inbox.dart';
 import 'package:touchfish_client/services/draft_service.dart';
 import 'package:touchfish_client/services/feature_flags.dart';
 import 'package:touchfish_client/services/file_cache_service.dart';
@@ -215,7 +216,23 @@ void main() {
       expect(await store.loadMessages(room), isEmpty);
       await drafts.saveDraft('chat', room, {'content': 'draft-B'});
       await store.saveRoomSyncPoint(room, 41);
-      expect(await communities.switchTo(a.url), isTrue);
+      final inbox = CommunityInbox.instance;
+      expect(inbox.activeId, b.url);
+      inbox.bind(communities.openRecipient);
+      final opened = <String>[];
+      final tap = Uri(
+        path: '/chat/G15',
+        queryParameters: {'communityId': a.url, 'uid': '7', 'mid': '37'},
+      );
+      await inbox.open(
+        tap.toString().replaceFirst('uid=7', 'uid=8'),
+        opened.add,
+      );
+      expect(communities.activeKey, b.url);
+      expect(opened, isEmpty);
+      await inbox.open(tap.toString(), opened.add);
+      expect(opened, ['/chat/G15?mid=37']);
+      expect(inbox.activeId, a.url);
       expect(auth.currentUser?.username, 'A');
       expect(flags.forum, isFalse);
       expect(theme.config.brand.appName, 'A');
@@ -241,6 +258,8 @@ void main() {
       expect(b.requests.join(), isNot(contains('/auth/logout')));
       final bFile = File((await store.databasePath())!);
       await communities.remove(a.url);
+      await inbox.open(tap.toString(), opened.add);
+      expect(opened, hasLength(1));
       expect(await aFile.exists(), isFalse);
       expect(await bFile.exists(), isTrue);
       expect(auth.token, 'token-B');

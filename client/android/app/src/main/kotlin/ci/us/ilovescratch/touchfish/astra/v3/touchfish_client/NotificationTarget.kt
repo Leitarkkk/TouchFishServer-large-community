@@ -14,9 +14,9 @@ data class NotificationTarget(val scope: NotificationScope, val roomId: String, 
     val tag = "${scope.tag}:$roomId"
 
     companion object {
-        val roomPattern = Regex("[UG][1-9][0-9]*")
+        val roomPattern = Regex("[UG](?:0|[1-9][0-9]*)")
         private val link = Regex(
-            """touchfish:///chat/(${roomPattern.pattern})\?communityId=([^&]+)&uid=([1-9][0-9]*)(?:&mid=([1-9][0-9]*))?""",
+            """touchfish:///chat/(${roomPattern.pattern})\?communityId=([^&]+)&uid=(0|[1-9][0-9]*)(?:&mid=([1-9][0-9]*))?""",
         )
 
         // Only accept the canonical link produced above. In particular, don't apply

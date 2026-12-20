@@ -6,6 +6,16 @@ import org.junit.Test
 
 class NotificationTargetTest {
     @Test
+    fun firstUserHasAValidRecipientAndPrivateRoom() {
+        val scope = NotificationScope("first", 0)
+        val target = NotificationTarget(scope, "U0", 1)
+        assertEquals(target, NotificationTarget.parse(target.uri))
+        val prefs = mapOf("uid" to 0L, "community_id" to "first",
+            "password" to "p", "base_url" to "https://example.test")
+        assertEquals(scope, NativeNotificationConfig.from(prefs, scope)?.scope)
+    }
+
+    @Test
     fun routePreservesOpaqueCommunityAndLongIdentifiers() {
         val target = NotificationTarget(NotificationScope("a &+/☃?#", 5000000000), "G123", 6000000000)
         assertEquals(
@@ -26,7 +36,7 @@ class NotificationTargetTest {
             "touchfish:///chat/U5?communityId=&uid=42",
             "touchfish:///chat/U5?communityId=%20&uid=42",
             "touchfish:///chat/U5?communityId=x&uid=42&mid=9223372036854775808",
-            "touchfish:///chat/U5?communityId=other&uid=0",
+            "touchfish:///chat/U5?communityId=other&uid=-1",
             "touchfish:///chat/U5?communityId=other&uid=42&mid=not-a-mid",
             "touchfish:///chat/U5?communityId=other&uid=42&uid=43",
             "touchfish:///chat/U5?communityId=bad%&uid=42",

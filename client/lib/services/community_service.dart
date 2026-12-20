@@ -8,7 +8,11 @@ import '../constants/app_constants.dart';
 import '../models/server_info.dart';
 import 'api/tf_api_client.dart';
 import 'api/tf_crypto.dart';
+import 'app_notification_service.dart';
 import 'auth_state.dart';
+import 'background_permission_service.dart';
+import 'community_connections.dart';
+import 'community_inbox.dart';
 import 'chat_data_service.dart';
 import 'chat_ws_service.dart';
 import 'domain_trust_service.dart';
@@ -140,6 +144,9 @@ class CommunityCredentials {
 class CommunityService extends ChangeNotifier {
   CommunityService._();
   static final instance = CommunityService._();
+  final _background = CommunityConnections(
+    (notice) => unawaited(AppNotificationService.instance.present(notice)),
+  );
   static const _index = 'communities_v1';
   SharedPreferences? _prefs;
   List<Community> _items = const [];
@@ -349,6 +356,9 @@ class CommunityService extends ChangeNotifier {
     _items = List.unmodifiable(items);
     _activeKey = key;
     _legacyOwner = owner;
+    CommunityInbox.instance
+      ..activeId = selected?.key
+      ..activeLabel = selected?.name;
     if (!changed) return;
     TfApiClient.instance.invalidateCache();
     ExternalAuthService.instance.clear();
@@ -506,6 +516,22 @@ class CommunityService extends ChangeNotifier {
     return _activate(_items, key);
   });
 
+  /// Resolve a tap inside the same queue as edits and switches. Never switch
+  /// first and discover afterwards that the recipient is no longer known.
+  Future<bool> openRecipient(String key, int uid) => _serialize(() async {
+    await init();
+    final auth = AuthState.instance;
+    if (key != _activeKey) {
+      final saved = await credentialsFor(key);
+      if (saved == null || saved.uid != uid) return false;
+      if (!await _activate(_items, key)) return false;
+    }
+    return key == _activeKey &&
+        active?.locked == false &&
+        auth.isLoggedIn &&
+        auth.uid == uid;
+  });
+
   Future<void> remove(String key) => _serialize(() async {
     await init();
     final remaining = _items.where((e) => e.key != key).toList();
@@ -526,6 +552,7 @@ class CommunityService extends ChangeNotifier {
   });
 
   Future<void> _purge(String key) async {
+    _background.remove(key);
     final prefs = _prefs!;
     final prefix = prefixFor(key);
     final item = _items.firstWhere((e) => e.key == key);
@@ -600,9 +627,15 @@ class CommunityService extends ChangeNotifier {
     String? removeKey,
   }) async {
     final auth = AuthState.instance;
+    final previous = active;
+    final session = auth.isLoggedIn
+        ? ChatWsService.instance.authenticatedSession
+        : null;
     _switching = true;
     notifyListeners();
     try {
+      if (key != null) _background.remove(key);
+      await BackgroundPermissionService.instance.clearBackgroundServiceConfig();
       await auth.detachCommunity();
       await ChatWsService.instance.disconnect();
       await ChatDataService.instance.reset();
@@ -613,6 +646,13 @@ class CommunityService extends ChangeNotifier {
         key,
         _legacyOwner == removeKey ? null : _legacyOwner,
       );
+      if (previous != null &&
+          session != null &&
+          previous.key != key &&
+          previous.key != removeKey &&
+          items.contains(previous)) {
+        unawaited(_background.keep(previous.key, previous.name, session));
+      }
       if (key == null || active!.locked) return false;
       await auth.init();
       DomainTrustService.instance.refreshServerHost();

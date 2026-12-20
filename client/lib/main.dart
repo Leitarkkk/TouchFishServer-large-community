@@ -24,6 +24,7 @@ import 'theme/seed_paper.dart';
 import 'theme/theme_mapper.dart';
 import 'services/theme_config_service.dart';
 import 'services/auth_state.dart';
+import 'services/community_inbox.dart';
 import 'services/community_service.dart';
 import 'services/font_loader_service.dart';
 import 'services/api/tf_api_client.dart';
@@ -527,7 +528,7 @@ class _TouchFishAppState extends State<TouchFishApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_openPendingNotificationRoute());
-      _startSavedSessionRestoreIfNeeded();
+      unawaited(_restoreBeforeNotificationTaps());
       _startNotificationPollingIfLoggedIn();
       unawaited(_runStartupChecks());
       if (!kIsWeb && Platform.isAndroid) {
@@ -697,7 +698,9 @@ class _TouchFishAppState extends State<TouchFishApp>
       PresenceService.instance.clear();
       unawaited(ChatWsService.instance.disconnect());
       unawaited(ChatDataService.instance.reset());
-      unawaited(_stopAndroidBackgroundService());
+      // The native clear operation also stops polling. Do not clear a new
+      // community after an older stop request completes.
+      unawaited(BackgroundPermissionService.instance.clearBackgroundServiceConfig());
     }
   }
 
@@ -728,9 +731,14 @@ class _TouchFishAppState extends State<TouchFishApp>
     );
   }
 
-  Future<void> _stopAndroidBackgroundService() async {
-    await BackgroundPermissionService.instance.stopBackgroundService();
-    await BackgroundPermissionService.instance.clearBackgroundServiceConfig();
+  Future<void> _restoreBeforeNotificationTaps() async {
+    try {
+      await _startSavedSessionRestoreIfNeeded();
+    } finally {
+      if (mounted) {
+        CommunityInbox.instance.bind(CommunityService.instance.openRecipient);
+      }
+    }
   }
 
   Future<void> _startSavedSessionRestoreIfNeeded() async {
@@ -742,7 +750,7 @@ class _TouchFishAppState extends State<TouchFishApp>
 
     final navigatorContext = _router.routerDelegate.navigatorKey.currentContext;
     if (navigatorContext == null || !navigatorContext.mounted) {
-      unawaited(AuthState.instance.restoreSavedSession());
+      await AuthState.instance.restoreSavedSession();
       return;
     }
 

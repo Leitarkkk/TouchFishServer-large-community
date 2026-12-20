@@ -324,7 +324,7 @@ class BackgroundNotificationService : Service() {
             val explicitRoom = info.optString("room_id")
             val roomId = when {
                 explicitRoom.isNotEmpty() -> explicitRoom
-                groupId > 0 -> "G$groupId"
+                groupId >= 0 -> "G$groupId"
                 sender.startsWith("G") && sender.contains("U") -> sender.substringBeforeLast("U")
                 sender.startsWith("U") -> sender
                 else -> ""
@@ -339,8 +339,8 @@ class BackgroundNotificationService : Service() {
                 MessageNotification(
                     identity = if (mid != null) "$roomId:$mid" else "$roomId:$timestamp:${info.optString("content")}",
                     target = NotificationTarget(scope, roomId, mid),
-                    title = info.optString("title", if (roomId.startsWith("G")) "群聊消息" else "新消息"),
-                    content = info.optString("content", "新消息"),
+                    title = roomId,
+                    content = if (event == "message.file") "[文件]" else info.optString("content", "新消息"),
                     timestamp = timestamp,
                 ),
             )

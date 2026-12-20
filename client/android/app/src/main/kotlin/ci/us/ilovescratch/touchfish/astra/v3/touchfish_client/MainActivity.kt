@@ -43,7 +43,7 @@ class MainActivity : FlutterActivity() {
                     val uid = call.argument<Number>("uid")?.toLong()
                     val password = call.argument<String>("password")
                     val baseUrl = call.argument<String>("baseUrl")
-                    if (communityId.isNullOrBlank() || uid == null || uid <= 0 ||
+                    if (communityId.isNullOrBlank() || uid == null || uid < 0 ||
                         password.isNullOrEmpty() || baseUrl.isNullOrBlank()
                     ) {
                         NativeNotificationConfig.clear(this)

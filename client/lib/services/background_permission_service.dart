@@ -81,7 +81,7 @@ class BackgroundPermissionService {
     if (communityId == null ||
         communityId.trim().isEmpty ||
         uid == null ||
-        uid <= 0 ||
+        uid < 0 ||
         currentPassword == null ||
         currentPassword.isEmpty) {
       return discard();
