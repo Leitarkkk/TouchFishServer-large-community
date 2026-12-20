@@ -79,6 +79,24 @@ void main() {
     expect(bodies(), ['D']);
   });
 
+  test('summary taps and counts stay in their originating community', () async {
+    service().debugNotificationLevel = NotificationLevel.minimal;
+    await service().present(chat('U1', 'B', 1).inCommunity('east', 7));
+    await service().present(chat('U1', 'C', 1).inCommunity('west', 7, label: 'W · Test'));
+    final items = service().items.map((e) => e.notification).toList();
+    expect(items, hasLength(2));
+    expect(items.first.communityId, 'east');
+    expect(items.last.communityId, 'west');
+    expect(items.first.title, currentAppLocalizations().notificationSummaryTitle);
+    expect(items.last.title, startsWith('W · Test · '));
+    expect(Uri.parse(items.last.route).path, '/chat/U1');
+    expect(buildInlineReplyActions(currentAppLocalizations()).single.showsUserInterface, isTrue);
+    expect(items.first.body, currentAppLocalizations().notificationLevelSummary(1, 1));
+    service().dismiss(items.first.id);
+    await service().present(chat('U1', 'D', 2).inCommunity('west', 7));
+    expect(bodies(), [currentAppLocalizations().notificationLevelSummary(1, 2)]);
+  });
+
   test('summary banner resets count after dismissal', () async {
     service().debugNotificationLevel = NotificationLevel.minimal;
     await service().present(chat('U1', 'B', 1));
