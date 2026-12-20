@@ -1,4 +1,5 @@
 from config_utils import normalize_groups_limit
+from db import challenges
 from db.dialect import SQLiteDialect
 from db.tool import Db
 from hot_cache import HotCache, default_ttl_for_dialect
@@ -210,6 +211,7 @@ class GroupDb(Db):
             return self._execute_with_retry(_remove_many)
 
     def _migrate(self):
+        challenges.migrate(self)
         try:
             self.execute("ALTER TABLE groups ADD COLUMN allow_direct_join INTEGER NOT NULL DEFAULT 0")
         except Exception:

@@ -40,6 +40,7 @@ import announcements
 import jwt_tool
 import jwt_keys
 import invite_codes
+import request_challenges
 from crypto import generate_rsa_keys, return_app_route
 from rate_limiter import RateLimiter, parse_limits
 from mention_utils import resolve_mentioned_uids, should_alert
@@ -669,6 +670,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         "/friend/block", "/friend/unblock",
         # 群
         "/group/create_group", "/group/update_settings", "/group/delete_group",
+        "/group/questions/update",
         "/group/join", "/group/invite", "/group/invite_member",
         "/group/handle_join_request", "/group/leave", "/group/remove_member",
         "/group/add_admin", "/group/remove_admin", "/group/transfer_owner",
@@ -8672,6 +8674,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 print("[WARN] deal_ship 清理 friend.request 通知失败: {}".format(e))
         return bool_res()[succeeded]
     
+    request_challenges.register(api, group_cursor, jwt_secret, verify_user)
     return app
 
 # pri, pub, pri_pem, pub_pem, has = generate_rsa_keys()
