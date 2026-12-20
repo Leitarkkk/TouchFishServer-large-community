@@ -24,6 +24,12 @@
     "external_auth_url" : "https://auth.example.touchfish.xin",
     "external_auth_providers" : [{"id": "github", "name": "GitHub"}],
     "allow_register" : <true_or_false>,
+    "registration_mode" : "open" | "invite",
+    "community" : {
+        "mode" : "multi" | "single",
+        "group_create_policy" : "everyone" | "admin_only" | "disabled",
+        "groups_limit" : <groups_limit>
+    },
     "platform_auth_enabled" : <true_or_false>,
     "jwt_signing_algorithm" : <jwt_signing_algorithm>,
     "jwt_issuer" : <jwt_issuer>,
@@ -90,6 +96,8 @@ configuration to publish TURN servers.
 `allow_register` 表示本服是否允许自助注册（默认 `true`）。为 `false` 时 `POST /auth/register` 返回 `REGISTER_DISABLED`，
 外部平台也应据此拒绝新账户的开通。客户端应隐藏注册入口。
 
+`registration_mode` 为注册模式：`open`（默认，自助注册，旧部署行为）或 `invite`（注册必须提供有效邀请码）。缺失视为 `open`。
+
 `platform_auth_enabled` 表示是否启用平台专用端点（`/auth/platform/*`，见[账号文档](auth.md)）。
 该字段只表示开关状态，不泄露白名单与令牌等安全配置。
 
@@ -109,3 +117,10 @@ HS256 模式下 JWKS 为空数组，属正常现象。
 `max_request_message_length` 为好友/入群申请留言的最大长度（默认 200）。
 `min_search_length` 为搜索关键词的最小长度（默认 2）。
 
+`community` 描述社区形态：`mode` 为 `multi`（多群组，默认）或 `single`（单社区空间）；
+`group_create_policy` 下发最终生效的建群策略 `everyone`（默认）/`admin_only`/`disabled`（`features.chat.group_create=false` 时恒为 `disabled`，`single` 模式下未禁用时恒为 `admin_only`）；`groups_limit` 同顶层字段。
+老服务端没有该对象，客户端缺失时应回落到 `multi` + `everyone`。
+
+
+
+`legal` 为合规信息（备案号等），默认全部为空字符串，服务端不预置任何备案号。字段：`icp_number`（如 `京ICP备12345678号-1`）、`icp_url`、`police_number`（如 `京公网安备11010502012345号`）、`police_url`、`company_name`、`privacy_url`、`terms_url`。URL 仅允许 `http`/`https`；root 通过 `/auth/server_settings/update` 的 `legal` 对象部分更新，空字符串表示清除，格式非法返回 `VALIDATION_INVALID_REQUEST`。客户端缺失时按空处理，空值不应占位。
