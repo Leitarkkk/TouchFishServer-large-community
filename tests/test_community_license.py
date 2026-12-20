@@ -57,7 +57,7 @@ def issued(monkeypatch, tmp_path):
         "version": "V5", "edition": "Pro", "issuer": "测试发行方",
         "expires_at": int(time.time()) + 600,
         "instance_fingerprint": hashlib.sha256(instance).hexdigest(),
-        "directory_key_fingerprint": hashlib.sha256(b"directory-key").hexdigest(),
+        "listing_origin": "https://fish.example",
     }
     path = tmp_path / "res" / "7001" / "license.json"
     path.parent.mkdir(parents=True)
@@ -94,7 +94,7 @@ def test_expiry_exact_boundary_then_renewal_without_restart(issued, monkeypatch)
 @pytest.mark.parametrize("field,value", [
     ("edition", "Community"), ("issuer", "Another issuer"), ("version", "V6"),
     ("instance_fingerprint", "0" * 64), ("expires_at", 253402300799),
-    ("directory_key_fingerprint", "0" * 64),
+    ("listing_origin", "https://another.example"),
 ])
 def test_tampered_fields_never_grant_pro(issued, field, value):
     doc = sign(issued.key, issued.payload)
@@ -119,7 +119,9 @@ def test_untrusted_or_missing_issuer_never_grants_pro(issued):
     {"edition": "Unknown"}, {"version": "V4"}, {"issuer": ""}, {"issuer": "   "},
     {"issuer": "bad\nname"}, {"issuer": "\u202eevil"}, {"issuer": "x" * 81},
     {"issuer": []}, {"expires_at": True}, {"expires_at": 2500000000.0},
-    {"expires_at": 253402300800}, {"directory_key_fingerprint": "bad"},
+    {"expires_at": 253402300800}, {"listing_origin": "bad"},
+    {"listing_origin": "https://user@fish.example"}, {"listing_origin": "https://fish.example/"},
+    {"listing_origin": "https://fish.example:65536"}, {"listing_origin": "http://fish.example"},
     {"features": {"theme_presets": True}},
 ])
 def test_even_signed_malformed_claims_do_not_enable_pro(issued, change):
@@ -142,31 +144,40 @@ def test_duplicate_claims_rejected_even_if_last_value_is_signed(issued):
     assert licensing.has_feature("theme_presets") is False
 
 
-def test_directory_requires_issuer_proof_bound_to_the_authenticated_key(issued):
-    proof = licensing.directory_proof("directory-key")
-    assert isinstance(proof, str)
-    assert licensing.directory_proof("other") is None
-    assert licensing.verify_directory_proof(proof, "directory-key") is True
-    assert licensing.verify_directory_proof(proof, "other") is False
-    assert licensing.verify_directory_proof(proof.replace("Pro", "Community"), "directory-key") is False
-    assert licensing.verify_directory_proof(proof + " " * 4096, "directory-key") is False
-    assert licensing.verify_directory_proof(None, "directory-key") is False
-    # The directory verifier must not trust a self-issued proof or the local instance.
-    forged = json.dumps(sign(Ed25519PrivateKey.generate(), issued.payload))
-    assert licensing.verify_directory_proof(forged, "directory-key") is False
+def test_listing_policy_matches_signed_origin_and_instance_not_directory_host(issued, monkeypatch):
+    record = {"base_url": "https://fish.example", "public_key": "fixture instance public key"}
     licensing.bind(9000, b"independent directory server")
-    assert licensing.verify_directory_proof(proof, "directory-key") is True
+    monkeypatch.delenv("TOUCHFISH_DIRECTORY_LICENSES", raising=False)
+    assert licensing.listing_allowed(record) is False
+    proofs = issued.public.parent / "proofs"
+    proofs.mkdir()
+    monkeypatch.setenv("TOUCHFISH_DIRECTORY_LICENSES", str(proofs))
+    assert licensing.listing_allowed(record) is False
+    proof = proofs / (issued.payload["instance_fingerprint"] + ".json")
+    proof.write_bytes(issued.path.read_bytes())
+    assert licensing.listing_allowed(record) is True
+    assert licensing.listing_allowed({**record, "base_url": "https://other.example"}) is False
+    other = "other community public key"
+    (proofs / (hashlib.sha256(other.encode()).hexdigest() + ".json")).write_bytes(proof.read_bytes())
+    assert licensing.listing_allowed({**record, "public_key": other}) is False
+    assert licensing.listing_allowed({}) is False
     for change in ({"expires_at": 1}, {"edition": "Community"}):
-        other = json.dumps(sign(issued.key, {**issued.payload, **change}))
-        assert licensing.verify_directory_proof(other, "directory-key") is False
+        proof.write_text(json.dumps(sign(issued.key, {**issued.payload, **change})), encoding="utf-8")
+        assert licensing.listing_allowed(record) is False
+    forged = sign(Ed25519PrivateKey.generate(), issued.payload)
+    proof.write_text(json.dumps(forged), encoding="utf-8")
+    assert licensing.listing_allowed(record) is False
+    proof.write_bytes(issued.path.read_bytes())
+    assert licensing.listing_allowed(record) is True
+    monkeypatch.setattr(licensing, "time", SimpleNamespace(time=lambda: issued.payload["expires_at"]))
+    assert licensing.listing_allowed(record) is False
 
 
 def test_directory_binding_is_optional_for_the_other_pro_features(issued):
-    del issued.payload["directory_key_fingerprint"]
+    del issued.payload["listing_origin"]
     issued.path.write_text(json.dumps(sign(issued.key, issued.payload)), encoding="utf-8")
     assert licensing.has_feature("ai_summary") is True
     assert licensing.has_feature("directory_listing") is False
-    assert licensing.directory_proof("directory-key") is None
 
 
 @pytest.mark.parametrize("edition", ["Pro", "Community"])
@@ -180,7 +191,7 @@ def test_offline_issuer_cli_round_trip(issued, edition):
             "--issuer", issued.payload["issuer"], "--edition", edition,
             "--expires-at", str(issued.payload["expires_at"]),
             "--instance-fingerprint", issued.payload["instance_fingerprint"],
-            "--directory-public-key", "directory-key"]
+            "--listing-origin", issued.payload["listing_origin"]]
     result = subprocess.run(args, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == sign(issued.key, dict(issued.payload, edition=edition))

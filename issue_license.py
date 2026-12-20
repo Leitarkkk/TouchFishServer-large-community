@@ -19,7 +19,7 @@ def main() -> None:
     parser.add_argument("--edition", required=True, choices=("Community", "Pro"))
     parser.add_argument("--expires-at", required=True, type=int, help="exclusive Unix seconds")
     parser.add_argument("--instance-fingerprint", required=True, help="SHA-256 of secret/pub.pem")
-    parser.add_argument("--directory-public-key", help="canonical M3 heartbeat public key")
+    parser.add_argument("--listing-origin", help="exact community HTTPS origin listed by M3")
     args = parser.parse_args()
     payload = {
         "version": licensing.VERSION,
@@ -29,10 +29,8 @@ def main() -> None:
         "instance_fingerprint": args.instance_fingerprint,
     }
     try:
-        if args.directory_public_key is not None:
-            payload["directory_key_fingerprint"] = licensing.directory_key_fingerprint(
-                args.directory_public_key
-            )
+        if args.listing_origin is not None:
+            payload["listing_origin"] = args.listing_origin
         licensing.validate_payload(payload)
         pem = args.signing_key.read_bytes()
         password = None
