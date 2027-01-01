@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/app_localizations.dart';
 import '../models/forum_model.dart';
+import '../models/layout_config.dart';
 import '../routes/app_routes.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
+import '../services/layout_config_service.dart';
+import '../theme/tokens.dart';
 import '../widgets/account/profile_picture.dart';
 import '../utils/talker.dart';
 import '../services/notification_service.dart';
 import '../widgets/forum_notification_sheet.dart';
+import '../widgets/layout/blocks/forum_blocks.dart';
+import '../widgets/layout/blocks/forum_layout.dart';
 import '../widgets/layout/responsive_sidebar.dart';
+import '../widgets/layout/tf_shell_app_bar.dart';
 import '../services/draft_service.dart';
 import '../services/snackbar_service.dart';
 import '../widgets/forum_quick_strip.dart';
@@ -51,9 +57,15 @@ class _ForumScreenState extends State<ForumScreen> {
   @override
   void initState() {
     super.initState();
+    registerForumLayoutBlocks();
     _loggedInWhenLoaded = AuthState.instance.isLoggedIn;
     AuthState.instance.addListener(_onAuthChanged);
+    LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
     _loadForums();
+  }
+
+  void _onLayoutConfigChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onAuthChanged() {
@@ -81,6 +93,7 @@ class _ForumScreenState extends State<ForumScreen> {
   @override
   void dispose() {
     AuthState.instance.removeListener(_onAuthChanged);
+    LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
     _router?.routerDelegate.removeListener(_onRouteChanged);
     super.dispose();
   }
@@ -251,11 +264,15 @@ class _ForumScreenState extends State<ForumScreen> {
                         if (!dialogContext.mounted) return;
                         Navigator.pop(dialogContext, true);
                         if (!context.mounted) return;
-                        TouchFishSnackbarService.instance.show(l10n.forumCreateSuccess);
+                        TouchFishSnackbarService.instance.show(
+                          l10n.forumCreateSuccess,
+                        );
                         _loadForums(showLoading: false);
                       } else {
                         setDialogState(() => isSubmitting = false);
-                        TouchFishSnackbarService.instance.show(l10n.forumCreateFailed);
+                        TouchFishSnackbarService.instance.show(
+                          l10n.forumCreateFailed,
+                        );
                       }
                     },
               child: isSubmitting
@@ -282,7 +299,124 @@ class _ForumScreenState extends State<ForumScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return widget.isAside ? _buildAside(context, l10n) : _buildFullScreen(context, l10n);
+    final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
+    final config = LayoutConfigService.instance.config;
+    if (!config.hasPageConfig('forum', size)) {
+      return widget.isAside
+          ? _buildAside(context, l10n)
+          : _buildFullScreen(context, l10n);
+    }
+    return widget.isAside
+        ? _buildConfiguredAside(context, l10n, config, size)
+        : _buildConfiguredFullScreen(context, l10n, config, size);
+  }
+
+  Widget _buildConfiguredFullScreen(
+    BuildContext context,
+    AppLocalizations l10n,
+    TfLayoutConfig config,
+    TfLayoutSize size,
+  ) {
+    final isLoggedIn = AuthState.instance.isLoggedIn;
+    final hasShellAppBar =
+        TfShellChromeScope.maybeOf(context)?.hasShellAppBar == true;
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: hasShellAppBar
+            ? null
+            : AppBar(
+                title: Text(l10n.forumTitle),
+                actions: [
+                  IconButton(
+                    tooltip: l10n.forumSearchTitle,
+                    onPressed: () => context.push('/forum/search'),
+                    icon: const Icon(Icons.search),
+                  ),
+                  _notificationButton(),
+                ],
+              ),
+        floatingActionButton: isLoggedIn
+            ? FloatingActionButton(
+                heroTag: 'forum-fab',
+                onPressed: () => _showCreateForumDialog(context, l10n),
+                child: const Icon(Icons.add),
+              )
+            : null,
+        body: ForumLayoutView(
+          config: config,
+          size: size,
+          onRefresh: () => _loadForums(showLoading: false),
+          padding: EdgeInsets.all(
+            size == TfLayoutSize.compact ? TFSpace.md : TFSpace.page,
+          ),
+          fallbackBuilder: (_) => _buildBody(l10n),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildConfiguredAside(
+    BuildContext context,
+    AppLocalizations l10n,
+    TfLayoutConfig config,
+    TfLayoutSize size,
+  ) {
+    final isLoggedIn = AuthState.instance.isLoggedIn;
+    final theme = Theme.of(context);
+
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: TFSpace.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: TFSpace.sm),
+                    child: Text(
+                      l10n.forumTitle,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                if (isLoggedIn)
+                  IconButton(
+                    tooltip: l10n.forumCreateTitle,
+                    onPressed: () => _showCreateForumDialog(context, l10n),
+                    icon: const Icon(Icons.add),
+                  ),
+                IconButton(
+                  tooltip: l10n.forumSearchTitle,
+                  onPressed: () => context.push('/forum/search'),
+                  icon: const Icon(Icons.search),
+                ),
+                _notificationButton(),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ForumLayoutView(
+              config: config,
+              size: size,
+              stacked: true,
+              isAside: true,
+              onRefresh: () => _loadForums(showLoading: false),
+              padding: const EdgeInsets.all(TFSpace.md),
+              fallbackBuilder: (_) => _buildBody(l10n),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildFullScreen(BuildContext context, AppLocalizations l10n) {
@@ -363,10 +497,7 @@ class _ForumScreenState extends State<ForumScreen> {
           ),
           // 版块横向速览
           if (!_isLoading && _error == null && _quickStripForums.length >= 3)
-            ForumQuickStrip(
-              forums: _quickStripForums,
-              onOpen: _openForum,
-            ),
+            ForumQuickStrip(forums: _quickStripForums, onOpen: _openForum),
           Expanded(child: _buildBody(l10n)),
         ],
       ),
@@ -484,7 +615,6 @@ class _ForumListTile extends StatelessWidget {
     );
   }
 }
-
 
 class _ForumNotificationButton extends StatelessWidget {
   const _ForumNotificationButton({required this.onPressed});

@@ -86,7 +86,8 @@ class _InboxSummaryCardState extends State<InboxSummaryCard> {
           count: _notifications.forumUnreadCount,
           route: AppRoutes.forum,
         ),
-      if (_forumPending.pendingCount > 0)
+      if (_forumPending.pendingCount > 0 &&
+          !tfIsCompactShellWidth(MediaQuery.sizeOf(context).width))
         _InboxItem(
           icon: Icons.pending_actions_outlined,
           label: l10n.navAdmin,

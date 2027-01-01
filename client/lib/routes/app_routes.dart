@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../screens/community_list_screen.dart';
 import '../screens/welcome_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/permission_onboarding_screen.dart';
@@ -51,12 +52,17 @@ import '../screens/forward_screen.dart';
 import '../models/message_model.dart';
 import '../services/auth_state.dart';
 import '../services/feature_flags.dart';
+import '../services/layout_config_service.dart';
 import '../widgets/lock_gate.dart';
 import '../widgets/session_restore_gate.dart';
+import '../utils/shell_layout_resolver.dart';
 import '../utils/talker.dart';
 import '../utils/wide_screen_helper.dart';
 
+export '../utils/shell_layout_resolver.dart';
+
 class AppRoutes {
+  static const String communities = '/communities';
   static const String welcome = '/welcome';
   static const String login = '/login';
   static const String main = '/';
@@ -122,6 +128,7 @@ class AppRoutes {
   }
 
   static const _publicPaths = {
+    communities,
     welcome,
     login,
     settings,
@@ -301,7 +308,7 @@ class AppRoutes {
     if (isLoggedIn || isRestoringSavedSession || _publicPaths.contains(path)) {
       return null;
     }
-    return login;
+    return communities;
   }
 
   /// 会话恢复
@@ -328,7 +335,25 @@ class AppRoutes {
     return (redirect: null, pendingLocation: pendingLocation);
   }
 
-  static bool isGuestOnlyPath(String path) => path == login || path == welcome;
+  static bool isGuestOnlyPath(String path) =>
+      path == communities || path == login || path == welcome;
+
+  static String shellHomeRoute() => tfShellHomeRoute(
+    LayoutConfigService.instance.config.shell,
+    announcementEnabled: FeatureFlags.instance.announcement,
+    forumEnabled: FeatureFlags.instance.forum,
+  );
+
+  @visibleForTesting
+  static String? compactAdminRedirect({
+    required String path,
+    required double? width,
+    required String homeRoute,
+  }) {
+    if (width == null || !tfIsCompactShellWidth(width)) return null;
+    if (path == admin || path.startsWith('$admin/')) return homeRoute;
+    return null;
+  }
 
   @visibleForTesting
   static bool isValidRegisterStep2Extra(Object? extra) {
@@ -399,19 +424,33 @@ class AppRoutes {
   }) {
     String? pendingRestoreLocation;
     final router = GoRouter(
-      initialLocation: isFirstLaunch
-          ? welcome
-          : (hasSavedSession ? main : login),
-      refreshListenable: AuthState.instance.sessionListenable,
+      initialLocation: hasSavedSession ? main : communities,
+      refreshListenable: Listenable.merge([
+        AuthState.instance.sessionListenable,
+        LayoutConfigService.instance,
+      ]),
       // 播放器在被新页面覆盖时暂停
       observers: [appRouteObserver],
       redirect: (context, state) {
         final path = state.uri.path;
         final flags = FeatureFlags.instance;
-        if (path.startsWith(forum) && !flags.forum) return main;
-        if (path.startsWith(announcement) && !flags.announcement) return main;
-        if (path.startsWith('$chat/U') && !flags.privateChat) return main;
-        if (path.startsWith('$chat/G') && !flags.groupChat) return main;
+        final homeRoute = shellHomeRoute();
+        final compactAdmin = compactAdminRedirect(
+          path: path,
+          width: MediaQuery.maybeSizeOf(context)?.width,
+          homeRoute: homeRoute,
+        );
+        if (compactAdmin != null) return compactAdmin;
+        if (path.startsWith(forum) && !flags.forum) return homeRoute;
+        if (path.startsWith(announcement) && !flags.announcement) {
+          return homeRoute;
+        }
+        if (path.startsWith('$chat/U') && !flags.privateChat) {
+          return homeRoute;
+        }
+        if (path.startsWith('$chat/G') && !flags.groupChat) {
+          return homeRoute;
+        }
         final auth = AuthState.instance;
         final gate = resolveRestoreGate(
           path: path,
@@ -436,6 +475,10 @@ class AppRoutes {
             return LockGate(child: child);
           },
           routes: [
+            GoRoute(
+              path: communities,
+              builder: (context, state) => const CommunityListScreen(),
+            ),
             GoRoute(
               path: welcome,
               builder: (context, state) => const WelcomeScreen(),
@@ -659,7 +702,10 @@ class AppRoutes {
                       },
                       routes: [
                         // CHAT NB!
-                        GoRoute(path: main, redirect: (context, state) => chat),
+                        GoRoute(
+                          path: main,
+                          redirect: (context, state) => shellHomeRoute(),
+                        ),
                         GoRoute(
                           path: chat,
                           pageBuilder: (context, state) =>

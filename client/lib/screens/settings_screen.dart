@@ -32,7 +32,6 @@ import '../services/search_engines.dart';
 import '../services/lock_service.dart';
 import '../services/lock_screen_visibility_service.dart';
 import 'connectivity_self_check_screen.dart';
-import 'rsa_key_management_screen.dart';
 import '../widgets/ui/setting_tile.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -1590,14 +1589,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                 return;
               }
               context.push('/browser');
-            } else if (item.key == 'savedRsaKeys' ||
-                item.key == 'savedRsaKeysSecurity') {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const RsaKeyManagementScreen(),
-                ),
-              );
             }
           },
         ),
@@ -2506,10 +2497,6 @@ class _SettingsScreenState extends State<SettingsScreen>
         return l10n.settingsTrustedDomainsDesc;
       case 'settingsTrustedDomainsReset':
         return l10n.settingsTrustedDomainsReset;
-      case 'settingsRsaKeysTitle':
-        return l10n.settingsRsaKeysTitle;
-      case 'settingsRsaKeysDesc':
-        return l10n.settingsRsaKeysDesc;
       case 'settingsLegacyAuthTitle':
         return l10n.settingsLegacyAuthTitle;
       case 'settingsLegacyAuthDesc':

@@ -15,11 +15,16 @@ import '../routes/app_routes.dart';
 import '../services/auth_state.dart';
 import '../services/api/tf_api_client.dart';
 import '../models/app_state.dart';
+import '../models/layout_config.dart';
+import '../services/layout_config_service.dart';
 import '../services/notification_service.dart';
 import '../services/ticket_inbox_service.dart';
 import '../services/snackbar_service.dart';
 import '../services/lock_service.dart';
 import '../widgets/app_alert_dialog.dart';
+import '../widgets/layout/blocks/account_blocks.dart';
+import '../widgets/layout/page_layout_renderer.dart';
+import '../widgets/layout/tf_shell_app_bar.dart';
 import '../widgets/server_selector.dart';
 import 'debug/debug_options_screen.dart';
 import 'storage_management_screen.dart';
@@ -41,12 +46,18 @@ class _AccountScreenState extends State<AccountScreen> {
   @override
   void initState() {
     super.initState();
+    registerAccountLayoutBlocks();
+    LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
     _notificationService.addListener(_onNotificationsChanged);
     TicketInboxService.instance.addListener(_onTicketInboxChanged);
     AuthState.instance.addListener(_onAuthChanged);
     _loadUser();
     _silentRefresh();
     _refreshTicketUnread();
+  }
+
+  void _onLayoutConfigChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onAuthChanged() {
@@ -79,6 +90,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   @override
   void dispose() {
+    LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
     _notificationService.removeListener(_onNotificationsChanged);
     TicketInboxService.instance.removeListener(_onTicketInboxChanged);
     AuthState.instance.removeListener(_onAuthChanged);
@@ -171,8 +183,20 @@ class _AccountScreenState extends State<AccountScreen> {
       return _buildUnauthorizedScreen(context);
     }
 
+    final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
+    final config = LayoutConfigService.instance.config;
+    final pageLayout = config.hasPageConfig('account', size)
+        ? config.pageLayout('account', size)
+        : null;
+    final hasConfiguredLayout =
+        pageLayout != null && pageLayout.slots.isNotEmpty;
+    final shellHasAppBar =
+        TfShellChromeScope.maybeOf(context)?.hasShellAppBar == true;
+
     return Scaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, toolbarHeight: 0),
+      appBar: hasConfiguredLayout && shellHasAppBar
+          ? null
+          : AppBar(backgroundColor: Colors.transparent, toolbarHeight: 0),
       body: SingleChildScrollView(
         child: Padding(
           padding: EdgeInsets.only(
@@ -181,25 +205,54 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
-              child: Column(
-                spacing: 4,
-                children: [
-                  _buildProfileCard(context),
-                  const ServerSelector(),
-                  const InboxSummaryCard(),
-                  const AccountFriendsSection(),
-                  _buildMenuItems(context),
-                  if (!AppState.instance.hasBackgroundImage)
-                    const Divider(height: 1),
-                  _buildAdditionalOptions(context),
-                  _buildLogoutButton(context),
-                ],
+              constraints: BoxConstraints(
+                maxWidth: hasConfiguredLayout && size == TfLayoutSize.expanded
+                    ? 900
+                    : 600,
               ),
+              child: hasConfiguredLayout
+                  ? _buildConfiguredLayout(context, size, config)
+                  : _buildLegacyContent(context),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildLegacyContent(BuildContext context) {
+    return Column(
+      spacing: 4,
+      children: [
+        _buildProfileCard(context),
+        const ServerSelector(),
+        const InboxSummaryCard(),
+        const AccountFriendsSection(),
+        _buildMenuItems(context),
+        if (!AppState.instance.hasBackgroundImage) const Divider(height: 1),
+        _buildAdditionalOptions(context),
+        _buildLogoutButton(context),
+      ],
+    );
+  }
+
+  Widget _buildConfiguredLayout(
+    BuildContext context,
+    TfLayoutSize size,
+    TfLayoutConfig config,
+  ) {
+    return Column(
+      spacing: 4,
+      children: [
+        TfPageLayoutRenderer(
+          page: 'account',
+          size: size,
+          config: config,
+          fallbackBuilder: (_) => _buildLegacyContent(context),
+        ),
+        // Layout v1 has no logout block, so keep logout under configured pages.
+        _buildLogoutButton(context),
+      ],
     );
   }
 

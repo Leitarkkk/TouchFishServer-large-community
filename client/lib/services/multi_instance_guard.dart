@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/settings_service.dart';
 import '../utils/talker.dart';
-import 'rsa_key_trust_service.dart';
+import 'api/tf_api_client.dart';
 
 /// 多开时对「服务器 + 账号」的进程间互斥。
 ///
@@ -57,7 +57,9 @@ class MultiInstanceGuard {
   Future<bool> acquire({required int uid, required String username}) async {
     if (!_enabled) return true;
     try {
-      final server = await RsaKeyTrustService.currentAuthority();
+      final baseUrl = await TfApiClient.instance.getBaseUrl();
+      final uri = Uri.tryParse(baseUrl);
+      final server = (uri != null && uri.hasAuthority) ? uri.authority : baseUrl;
       final now = DateTime.now().millisecondsSinceEpoch;
       final acquired = await _withRegistryLock(() async {
         final entries = await _readRegistry();

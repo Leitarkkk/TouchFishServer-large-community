@@ -14,13 +14,13 @@ import '../services/auth_state.dart';
 import '../services/community_service.dart';
 import '../services/external_auth_loopback.dart';
 import '../services/external_auth_service.dart';
-import '../services/rsa_key_trust_service.dart';
+import '../services/layout_config_service.dart';
 import '../services/server_branding_service.dart';
 import '../services/snackbar_service.dart';
+import '../services/theme_config_service.dart';
 import '../widgets/external_auth_sheet.dart';
 import '../widgets/external_auth_ticket_dialog.dart';
-import '../widgets/rsa_key_prompts.dart';
-import '../widgets/server_selector.dart';
+import 'community_list_screen.dart';
 import '../widgets/network_indicator.dart';
 import '../widgets/provider_mark.dart';
 import '../widgets/sheet_scaffold.dart';
@@ -41,7 +41,7 @@ class LoginScreen extends StatelessWidget {
       builder: (context, _) {
         final active = communities.active;
         if (active == null || active.locked || communities.switching) {
-          return const Scaffold(body: Center(child: ServerSelector()));
+          return const CommunityListScreen();
         }
         // Dispose controllers, pending external-login callbacks and registration
         // flags, including a replacement that keeps the same URL.
@@ -76,7 +76,6 @@ class _LoginScreenState extends State<_LoginForm> {
 
   List<ConnectivityResult> _connectionStatus = [ConnectivityResult.none];
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
-  RsaKeyCheckResult? _pendingFirstConnectResult;
   bool? _allowRegister;
 
   @override
@@ -153,13 +152,6 @@ class _LoginScreenState extends State<_LoginForm> {
 
     setState(() => _isLoading = true);
 
-    final keyOk = await _verifyRsaKeyBeforeLogin();
-    if (!mounted) return;
-    if (!keyOk || _community != CommunityService.instance.active) {
-      setState(() => _isLoading = false);
-      return;
-    }
-
     final error = await AuthState.instance.login(username, password);
     if (!mounted) return;
     if (error == 'pendingActivation') {
@@ -182,13 +174,13 @@ class _LoginScreenState extends State<_LoginForm> {
     setState(() => _isLoading = false);
 
     if (error == null) {
-      TextInput.finishAutofillContext();
+      if (!kIsWeb) TextInput.finishAutofillContext();
       // 自动降级为旧版认证时提示一次
       if (AuthState.instance.degradedToLegacy) {
         TouchFishSnackbarService.instance.show(l10n.loginDegradedToLegacy);
       }
-      final shouldContinue = await _maybePromptFirstConnect();
-      if (!mounted || !shouldContinue) return;
+      await _loadCommunityAppearanceAfterLogin();
+      if (!mounted) return;
       context.go(AppRoutes.main);
     } else {
       final msg = switch (error) {
@@ -221,10 +213,6 @@ class _LoginScreenState extends State<_LoginForm> {
         ? _ExternalAuthChannel.manual
         : await _pickExternalAuthChannel(l10n, providerId: providerId);
     if (channel == null || !mounted) return;
-
-    final keyOk = await _verifyRsaKeyBeforeLogin();
-    if (!mounted) return;
-    if (!keyOk || _community != CommunityService.instance.active) return;
 
     if (channel == _ExternalAuthChannel.systemBrowser) {
       await _loginWithExternalBrowser(providerId: providerId);
@@ -526,8 +514,8 @@ class _LoginScreenState extends State<_LoginForm> {
     setState(() => _isLoading = false);
 
     if (error == null) {
-      final shouldContinue = await _maybePromptFirstConnect();
-      if (!mounted || !shouldContinue) return;
+      await _loadCommunityAppearanceAfterLogin();
+      if (!mounted) return;
       context.go(AppRoutes.main);
       return;
     }
@@ -611,73 +599,15 @@ class _LoginScreenState extends State<_LoginForm> {
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
-  /// 登录前校验 RSA 密钥
-  Future<bool> _verifyRsaKeyBeforeLogin() async {
-    if (_community?.publicKey != null) return true;
+  Future<void> _loadCommunityAppearanceAfterLogin() async {
     try {
-      final livePem = await TfApiClient.instance.fetchRsaPublicKeyPem();
-      if (!mounted || _community != CommunityService.instance.active) return false;
-      final result = await RsaKeyTrustService.instance.checkKey(livePem);
-      if (!mounted || _community != CommunityService.instance.active) return false;
-      result.log();
-      if (result.kind == RsaKeyCheckKind.changed) {
-        return _promptKeyChanged(result);
-      }
-      if (result.kind == RsaKeyCheckKind.firstTime) {
-        _pendingFirstConnectResult = result;
-      }
-      return true;
-    } catch (e, stackTrace) {
-      talker.warning('RSA key verification before login failed', e, stackTrace);
-      return true;
+      await Future.wait([
+        ThemeConfigService.instance.refresh(),
+        LayoutConfigService.instance.refresh(),
+      ]).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Fall back to defaults / background refresh if the server is slow.
     }
-  }
-
-  Future<bool> _maybePromptFirstConnect() async {
-    final result = _pendingFirstConnectResult;
-    _pendingFirstConnectResult = null;
-    if (result == null ||
-        result.kind != RsaKeyCheckKind.firstTime ||
-        result.dismissed ||
-        result.livePem == null) {
-      return true;
-    }
-
-    final choice = await promptRsaFirstConnect(
-      context,
-      sha: result.liveFingerprint!,
-    );
-    if (!mounted || _community != CommunityService.instance.active) return false;
-
-    switch (choice) {
-      case RsaFirstConnectChoice.save:
-        await RsaKeyTrustService.instance.saveKey(result.livePem!);
-        return true;
-      case RsaFirstConnectChoice.dontSave:
-        await RsaKeyTrustService.instance.dismissKey();
-        return true;
-      case RsaFirstConnectChoice.disconnect:
-        await AuthState.instance.logout();
-        return false;
-    }
-  }
-
-  /// 密钥变更警告
-  Future<bool> _promptKeyChanged(RsaKeyCheckResult result) async {
-    final replaced = await promptRsaKeyChanged(
-      context,
-      newSha: result.liveFingerprint!,
-      oldSha: result.savedFingerprint ?? '',
-    );
-    if (!mounted || _community != CommunityService.instance.active) return false;
-    if (replaced) {
-      _passwordController.clear();
-      await AuthState.instance.logout(revoke: false);
-      if (!mounted || _community != CommunityService.instance.active) return false;
-      await RsaKeyTrustService.instance.saveKey(result.livePem!);
-      return false;
-    }
-    return false;
   }
 
   Widget _buildLoginLogo() {
@@ -814,6 +744,11 @@ class _LoginScreenState extends State<_LoginForm> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          onPressed: () => context.go(AppRoutes.communities),
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '切换社区',
+        ),
         title: ListenableBuilder(
           listenable: ServerBrandingService.instance,
           builder: (context, _) {
@@ -866,11 +801,7 @@ class _LoginScreenState extends State<_LoginForm> {
                       ),
                       const SizedBox(height: 24),
 
-                      // Server selector
-                      const ServerSelector(),
-                      const SizedBox(height: 24),
-
-                      // 自动填充：系统密码管理器
+                      // 自动填充：系统密码管理器（Web 端禁用 AutofillGroup 以避免隐藏 form 干扰输入与输入法）
                       AutofillGroup(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -878,7 +809,11 @@ class _LoginScreenState extends State<_LoginForm> {
                             // Username field
                             TextField(
                               controller: _usernameController,
-                              autofillHints: const [AutofillHints.username],
+                              autofillHints: kIsWeb
+                                  ? null
+                                  : const [AutofillHints.username],
+                              autocorrect: false,
+                              enableSuggestions: false,
                               decoration: InputDecoration(
                                 labelText: AppLocalizations.of(
                                   context,
@@ -896,7 +831,13 @@ class _LoginScreenState extends State<_LoginForm> {
                             TextField(
                               controller: _passwordController,
                               obscureText: _obscurePassword,
-                              autofillHints: const [AutofillHints.password],
+                              keyboardType: TextInputType.visiblePassword,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enableIMEPersonalizedLearning: false,
+                              autofillHints: kIsWeb
+                                  ? null
+                                  : const [AutofillHints.password],
                               decoration: InputDecoration(
                                 labelText: AppLocalizations.of(
                                   context,

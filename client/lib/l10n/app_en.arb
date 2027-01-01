@@ -2761,5 +2761,14 @@
   "adminThemeInvalidUrl": "URL must use http/https or a same-origin path",
   "adminThemeInvalidColor": "Invalid color, expected #RRGGBB",
   "adminThemeFieldInvalid": "Invalid value",
-  "adminThemeNoPermission": "Only root can edit the theme"
+  "adminThemeNoPermission": "Only root can edit the theme",
+  "layoutBlockPlaceholder": "This block isn't available yet",
+  "layoutCustomNoteEmpty": "No content",
+  "layoutInviteTitle": "Invite pass",
+  "layoutInviteCodeLabel": "Community code",
+  "layoutInviteCopy": "Copy code",
+  "layoutInviteCopied": "Invite code copied",
+  "layoutInviteEmpty": "No invite code is available for this community",
+  "layoutCommunityPulseTitle": "Community pulse",
+  "layoutCommunityPulseEmpty": "Community activity data isn't available yet"
 }

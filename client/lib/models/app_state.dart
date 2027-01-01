@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../services/layout_config_service.dart';
+import '../theme/background_resolver.dart';
 import 'settings_service.dart';
 
 class AppState extends ChangeNotifier {
@@ -12,9 +14,14 @@ class AppState extends ChangeNotifier {
 
   AppState._() {
     _settingsService.addListener(_onSettingsChanged);
+    LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
   }
 
   void _onSettingsChanged() {
+    notifyListeners();
+  }
+
+  void _onLayoutConfigChanged() {
     notifyListeners();
   }
 
@@ -84,7 +91,7 @@ class AppState extends ChangeNotifier {
     return _settingsService.getValue<String>('backgroundImagePath', '');
   }
 
-  bool get hasBackgroundImage {
+  bool get hasLocalBackground {
     final path = backgroundImagePath;
     return path != null && path.isNotEmpty;
   }
@@ -100,6 +107,29 @@ class AppState extends ChangeNotifier {
   double get backgroundImageDim {
     return _settingsService.getValue<double>('backgroundImageDim', 0.6);
   }
+
+  /// Effective background: local user image > server default > none.
+  TfEffectiveBackground get effectiveBackground {
+    return tfResolveEffectiveBackground(
+      localPath: backgroundImagePath ?? '',
+      localBlur: backgroundImageBlur,
+      localScale: backgroundImageScale,
+      localDim: backgroundImageDim,
+      server: LayoutConfigService.instance.config.background,
+    );
+  }
+
+  /// True whenever any background (local or server default) is active, so
+  /// pages stay in transparent-surface mode.
+  bool get hasBackgroundImage {
+    return effectiveBackground.source != TfBackgroundSource.none;
+  }
+
+  double get effectiveBackgroundBlur => effectiveBackground.blurSigma;
+
+  double get effectiveBackgroundScale => effectiveBackground.scale;
+
+  double get effectiveBackgroundDim => effectiveBackground.dimAlpha;
 
   String? get fontFamily {
     final font = _settingsService.getValue<String>(
@@ -125,6 +155,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _settingsService.removeListener(_onSettingsChanged);
+    LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
     super.dispose();
   }
 }

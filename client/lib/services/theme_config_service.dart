@@ -123,6 +123,19 @@ class ThemeConfigService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears the active in-memory theme back to built-in defaults (e.g. before
+  /// login or after logout) without wiping the persisted per-community cache.
+  void clearToBuiltIn() {
+    _refreshGeneration++;
+    if (_config == TfThemeConfig.builtIn && _version == 0 && _etag == null) {
+      return;
+    }
+    _config = TfThemeConfig.builtIn;
+    _version = 0;
+    _etag = null;
+    notifyListeners();
+  }
+
   /// 切换或编辑当前服务器后调用：丢弃上一台服务器的主题、版本与 ETag，
   /// 清理缓存并立刻向新服务器拉取；旧服务器的在途响应会被丢弃。
   Future<void> switchServer() async {

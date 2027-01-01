@@ -6777,4 +6777,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get adminThemeNoPermission => '仅 root 可编辑主题';
+
+  @override
+  String get layoutBlockPlaceholder => '此区块暂不可用';
+
+  @override
+  String get layoutCustomNoteEmpty => '暂无内容';
+
+  @override
+  String get layoutInviteTitle => '邀请通行证';
+
+  @override
+  String get layoutInviteCodeLabel => '社区邀请码';
+
+  @override
+  String get layoutInviteCopy => '复制邀请码';
+
+  @override
+  String get layoutInviteCopied => '邀请码已复制';
+
+  @override
+  String get layoutInviteEmpty => '当前社区暂无可用的邀请码';
+
+  @override
+  String get layoutCommunityPulseTitle => '社区脉搏';
+
+  @override
+  String get layoutCommunityPulseEmpty => '社区动态数据暂未接入';
 }

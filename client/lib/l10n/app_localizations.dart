@@ -12993,6 +12993,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Only root can edit the theme'**
   String get adminThemeNoPermission;
+
+  /// No description provided for @layoutBlockPlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'This block isn\'t available yet'**
+  String get layoutBlockPlaceholder;
+
+  /// No description provided for @layoutCustomNoteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No content'**
+  String get layoutCustomNoteEmpty;
+
+  /// No description provided for @layoutInviteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite pass'**
+  String get layoutInviteTitle;
+
+  /// No description provided for @layoutInviteCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Community code'**
+  String get layoutInviteCodeLabel;
+
+  /// No description provided for @layoutInviteCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy code'**
+  String get layoutInviteCopy;
+
+  /// No description provided for @layoutInviteCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite code copied'**
+  String get layoutInviteCopied;
+
+  /// No description provided for @layoutInviteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No invite code is available for this community'**
+  String get layoutInviteEmpty;
+
+  /// No description provided for @layoutCommunityPulseTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Community pulse'**
+  String get layoutCommunityPulseTitle;
+
+  /// No description provided for @layoutCommunityPulseEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Community activity data isn\'t available yet'**
+  String get layoutCommunityPulseEmpty;
 }
 
 class _AppLocalizationsDelegate

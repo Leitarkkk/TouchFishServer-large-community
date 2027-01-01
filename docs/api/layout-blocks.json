@@ -1,0 +1,567 @@
+{
+  "schema": 1,
+  "version": 1,
+  "limits": {
+    "max_bytes": 262144,
+    "max_blocks_per_page_size": 24,
+    "max_styles": 16,
+    "max_icons": 32,
+    "max_free_canvas_height": 6000,
+    "max_custom_note_body": 2000,
+    "max_title": 60,
+    "max_style_id": 48,
+    "max_styles_name": 40,
+    "min_free_design_width": 200,
+    "max_free_design_width": 4096,
+    "max_url": 512
+  },
+  "size_classes": ["compact", "medium", "expanded"],
+  "sizes": {
+    "compact": {"min_width": 0, "max_width": 599, "default_design_width": 390},
+    "medium": {"min_width": 600, "max_width": 839, "default_design_width": 768},
+    "expanded": {"min_width": 840, "max_width": null, "default_design_width": 1280}
+  },
+  "branches": ["chat", "announcement", "forum", "account", "admin"],
+  "defaults": {
+    "shell": {
+      "home": "chat",
+      "nav": {
+        "order": ["chat", "announcement", "forum", "account", "admin"],
+        "hidden": [],
+        "compact_style": "bar",
+        "label_mode": "selected",
+        "expanded_style": "rail"
+      },
+      "app_bar": {
+        "mode": "pinned",
+        "height": "normal",
+        "opacity": 92,
+        "blur": 14,
+        "border": true,
+        "items": ["brand", "title", "search", "account"],
+        "hidden_items": []
+      }
+    },
+    "background": {
+      "image_url": "",
+      "fit": "cover",
+      "dim": 14,
+      "blur": 0,
+      "scale": 100
+    },
+    "styles": [],
+    "icons": {}
+  },
+  "icon_slots": [
+    "nav.chat",
+    "nav.chat.selected",
+    "nav.announcement",
+    "nav.announcement.selected",
+    "nav.forum",
+    "nav.forum.selected",
+    "nav.account",
+    "nav.account.selected",
+    "nav.admin",
+    "nav.admin.selected",
+    "appbar.search",
+    "appbar.account",
+    "block.search",
+    "block.pulse"
+  ],
+  "pages": {
+    "chat": {
+      "medium_fallback": "compact",
+      "sizes": ["compact", "medium", "expanded"],
+      "slots": {
+        "list_header": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["masthead", "search_bar", "announcement_ticker", "pinned_chats", "custom_note", "invite_card"],
+          "required": []
+        },
+        "list": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["conversation_list"],
+          "required": ["conversation_list"]
+        },
+        "empty_detail": {
+          "sizes": ["medium", "expanded"],
+          "blocks": ["welcome_card", "custom_note", "community_pulse", "announcement_ticker"],
+          "required": []
+        }
+      }
+    },
+    "chat_detail": {
+      "medium_fallback": "compact",
+      "sizes": ["compact", "medium", "expanded"],
+      "slots": {
+        "top": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["chat_header", "group_notice", "pinned_essence"],
+          "required": ["chat_header"]
+        },
+        "main": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["message_panel", "custom_note"],
+          "required": ["message_panel"]
+        },
+        "aside": {
+          "sizes": ["expanded"],
+          "blocks": ["member_list", "group_profile_card", "shared_files", "custom_note"],
+          "required": []
+        }
+      }
+    },
+    "announcement": {
+      "medium_fallback": "compact",
+      "sizes": ["compact", "medium", "expanded"],
+      "slots": {
+        "header": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["masthead", "custom_note", "community_pulse"],
+          "required": []
+        },
+        "main": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["announcement_feed", "pinned_announcement"],
+          "required": ["announcement_feed"]
+        },
+        "aside": {
+          "sizes": ["expanded"],
+          "blocks": ["community_pulse", "custom_note", "invite_card"],
+          "required": []
+        }
+      }
+    },
+    "forum": {
+      "medium_fallback": "expanded",
+      "sizes": ["compact", "medium", "expanded"],
+      "slots": {
+        "header": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["masthead", "search_bar"],
+          "required": []
+        },
+        "main": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["topic_stream", "board_directory"],
+          "required": ["topic_stream"]
+        },
+        "aside": {
+          "sizes": ["expanded"],
+          "blocks": ["board_directory", "search_bar", "community_pulse", "invite_card", "pending_boards", "custom_note"],
+          "required": []
+        }
+      }
+    },
+    "account": {
+      "medium_fallback": "compact",
+      "sizes": ["compact", "medium", "expanded"],
+      "slots": {
+        "header": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["profile_card"],
+          "required": ["profile_card"]
+        },
+        "main": {
+          "sizes": ["compact", "medium", "expanded"],
+          "blocks": ["quick_actions", "settings_entries", "invite_card", "custom_note", "about_card"],
+          "required": ["settings_entries"]
+        }
+      }
+    },
+    "admin": {
+      "medium_fallback": "expanded",
+      "sizes": ["medium", "expanded"],
+      "reserved_sizes": ["compact"],
+      "slots": {
+        "main": {
+          "sizes": ["medium", "expanded"],
+          "blocks": ["health_chart", "report_queue", "ai_digest", "audit_ledger", "pending_boards", "server_status", "mode_switches", "custom_note"],
+          "required": []
+        },
+        "aside": {
+          "sizes": ["medium", "expanded"],
+          "blocks": ["server_status", "custom_note", "invite_card"],
+          "required": []
+        }
+      }
+    }
+  },
+  "blocks": {
+    "masthead": {
+      "label": "报头与发刊",
+      "variants": ["editorial", "center", "compact"],
+      "default_span": 12,
+      "min_size": {"w": 240, "h": 80},
+      "default_height": 120,
+      "allow_overlap": true,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "custom_note": {
+      "label": "自定义公告",
+      "variants": [],
+      "default_span": 6,
+      "min_size": {"w": 200, "h": 120},
+      "default_height": 180,
+      "allow_overlap": true,
+      "default_visible_to": "all",
+      "params": {
+        "body": {"type": "string", "max_length": 2000, "multiline": true, "default": ""}
+      }
+    },
+    "search_bar": {
+      "label": "搜索栏",
+      "variants": [],
+      "default_span": 4,
+      "min_size": {"w": 200, "h": 56},
+      "default_height": 64,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "placeholder": {"type": "string", "max_length": 40, "default": ""}
+      }
+    },
+    "invite_card": {
+      "label": "邀请通行证",
+      "variants": [],
+      "default_span": 4,
+      "min_size": {"w": 220, "h": 110},
+      "default_height": 160,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "community_pulse": {
+      "label": "7 日社区脉搏",
+      "variants": [],
+      "default_span": 4,
+      "min_size": {"w": 220, "h": 140},
+      "default_height": 220,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "announcement_ticker": {
+      "label": "公告滚动条",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 220, "h": 44},
+      "default_height": 56,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "pinned_chats": {
+      "label": "置顶会话",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 220, "h": 80},
+      "default_height": 140,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "max_items": {"type": "int", "min": 1, "max": 20, "default": 5}
+      }
+    },
+    "conversation_list": {
+      "label": "会话列表",
+      "variants": ["comfortable", "compact", "card"],
+      "default_span": 12,
+      "min_size": {"w": 300, "h": 240},
+      "default_height": 600,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "welcome_card": {
+      "label": "欢迎卡片",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 280, "h": 180},
+      "default_height": 320,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "chat_header": {
+      "label": "会话顶栏",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 280, "h": 56},
+      "default_height": 64,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "group_notice": {
+      "label": "群公告",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 240, "h": 44},
+      "default_height": 64,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "pinned_essence": {
+      "label": "群精华",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 240, "h": 60},
+      "default_height": 96,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "max_items": {"type": "int", "min": 1, "max": 20, "default": 5}
+      }
+    },
+    "message_panel": {
+      "label": "消息面板",
+      "variants": ["bubbles", "flat", "cards"],
+      "default_span": 12,
+      "min_size": {"w": 320, "h": 360},
+      "default_height": 640,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "full_width_on_compact": true,
+      "params": {
+        "bubble": {
+          "type": "object",
+          "fields": {
+            "shape": {"type": "enum", "values": ["rounded", "square", "pill"], "default": "rounded"},
+            "tail": {"type": "bool", "default": true},
+            "self_style": {"type": "style_ref", "default": ""},
+            "other_style": {"type": "style_ref", "default": ""}
+          }
+        },
+        "density": {"type": "enum", "values": ["compact", "normal", "comfortable"], "default": "normal"},
+        "show_avatars": {"type": "enum", "values": ["always", "group_only", "never"], "default": "group_only"},
+        "show_names": {"type": "bool", "default": true},
+        "time_divider": {"type": "enum", "values": ["auto", "always", "never"], "default": "auto"},
+        "composer": {
+          "type": "object",
+          "fields": {
+            "style": {"type": "style_ref", "default": ""},
+            "toolbar": {
+              "type": "array",
+              "items": {"type": "enum", "values": ["emoji", "file", "image", "mention"]},
+              "max_items": 4,
+              "unique": true,
+              "default": ["emoji", "file", "image", "mention"]
+            },
+            "send_button": {"type": "enum", "values": ["icon", "text", "hidden"], "default": "icon"}
+          }
+        }
+      }
+    },
+    "member_list": {
+      "label": "群成员列表",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 220, "h": 200},
+      "default_height": 360,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "group_profile_card": {
+      "label": "群资料卡",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 220, "h": 160},
+      "default_height": 240,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "shared_files": {
+      "label": "共享文件",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 220, "h": 160},
+      "default_height": 240,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "announcement_feed": {
+      "label": "公告列表",
+      "variants": ["list", "card", "timeline"],
+      "default_span": 12,
+      "min_size": {"w": 300, "h": 240},
+      "default_height": 520,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "page_size": {"type": "int", "min": 5, "max": 50, "default": 20}
+      }
+    },
+    "pinned_announcement": {
+      "label": "置顶公告",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 260, "h": 120},
+      "default_height": 180,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "topic_stream": {
+      "label": "帖子流",
+      "variants": ["editorial", "magazine", "compact"],
+      "default_span": 8,
+      "min_size": {"w": 320, "h": 240},
+      "default_height": 560,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "page_size": {"type": "int", "min": 5, "max": 50, "default": 20}
+      }
+    },
+    "board_directory": {
+      "label": "版块目录",
+      "variants": ["index", "row", "grid"],
+      "default_span": 4,
+      "min_size": {"w": 220, "h": 180},
+      "default_height": 260,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "pending_boards": {
+      "label": "待审核版块",
+      "variants": [],
+      "default_span": 4,
+      "min_size": {"w": 260, "h": 160},
+      "default_height": 240,
+      "allow_overlap": false,
+      "default_visible_to": "admin",
+      "params": {}
+    },
+    "profile_card": {
+      "label": "个人资料卡",
+      "variants": ["banner", "compact", "centered"],
+      "default_span": 12,
+      "min_size": {"w": 260, "h": 160},
+      "default_height": 240,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "quick_actions": {
+      "label": "快捷操作",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 260, "h": 100},
+      "default_height": 140,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "settings_entries": {
+      "label": "设置入口",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 280, "h": 200},
+      "default_height": 420,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "locked_entries": ["change_password", "session_devices"],
+      "params": {
+        "order": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+          "max_items": 32,
+          "unique": true,
+          "default": []
+        },
+        "hidden": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+          "max_items": 32,
+          "unique": true,
+          "default": []
+        }
+      }
+    },
+    "about_card": {
+      "label": "关于卡片",
+      "variants": [],
+      "default_span": 12,
+      "min_size": {"w": 240, "h": 120},
+      "default_height": 160,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "health_chart": {
+      "label": "健康趋势图",
+      "variants": ["bars", "compact"],
+      "default_span": 12,
+      "min_size": {"w": 320, "h": 180},
+      "default_height": 280,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "range": {"type": "enum", "values": ["24h", "7d", "30d"], "default": "7d"}
+      }
+    },
+    "report_queue": {
+      "label": "举报工作台",
+      "variants": [],
+      "default_span": 7,
+      "min_size": {"w": 300, "h": 200},
+      "default_height": 360,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "page_size": {"type": "int", "min": 5, "max": 50, "default": 10}
+      }
+    },
+    "ai_digest": {
+      "label": "AI 摘要",
+      "variants": [],
+      "default_span": 5,
+      "min_size": {"w": 280, "h": 160},
+      "default_height": 260,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "max_items": {"type": "int", "min": 1, "max": 10, "default": 3}
+      }
+    },
+    "audit_ledger": {
+      "label": "审计日志",
+      "variants": [],
+      "default_span": 7,
+      "min_size": {"w": 300, "h": 200},
+      "default_height": 360,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {
+        "page_size": {"type": "int", "min": 5, "max": 100, "default": 20}
+      }
+    },
+    "server_status": {
+      "label": "服务状态",
+      "variants": [],
+      "default_span": 4,
+      "min_size": {"w": 240, "h": 160},
+      "default_height": 240,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    },
+    "mode_switches": {
+      "label": "状态与开关",
+      "variants": [],
+      "default_span": 7,
+      "min_size": {"w": 280, "h": 200},
+      "default_height": 300,
+      "allow_overlap": false,
+      "default_visible_to": "all",
+      "params": {}
+    }
+  }
+}

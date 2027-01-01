@@ -2631,5 +2631,14 @@
   "adminThemeInvalidUrl": "URL 仅支持 http/https 或同源路径",
   "adminThemeInvalidColor": "色值无效，应为 #RRGGBB",
   "adminThemeFieldInvalid": "字段值无效",
-  "adminThemeNoPermission": "仅 root 可编辑主题"
+  "adminThemeNoPermission": "仅 root 可编辑主题",
+  "layoutBlockPlaceholder": "此区块暂不可用",
+  "layoutCustomNoteEmpty": "暂无内容",
+  "layoutInviteTitle": "邀请通行证",
+  "layoutInviteCodeLabel": "社区邀请码",
+  "layoutInviteCopy": "复制邀请码",
+  "layoutInviteCopied": "邀请码已复制",
+  "layoutInviteEmpty": "当前社区暂无可用的邀请码",
+  "layoutCommunityPulseTitle": "社区脉搏",
+  "layoutCommunityPulseEmpty": "社区动态数据暂未接入"
 }

@@ -25,7 +25,6 @@ import '../../models/api_error.dart';
 import '../../models/file_attachment.dart';
 import '../server_connection_status_service.dart';
 import '../feature_flags.dart';
-import '../rsa_key_trust_service.dart';
 import '../security_notice_service.dart';
 import '../device_identity_service.dart';
 import '../../models/server_info.dart';
@@ -554,6 +553,23 @@ class TfClientThemeResponse {
   final Map<String, dynamic>? payload;
 
   const TfClientThemeResponse({
+    this.notModified = false,
+    this.statusCode,
+    this.etag,
+    this.payload,
+  });
+
+  bool get isOk => statusCode == 200 && payload != null;
+}
+
+/// GET /client/layout 的结果（支持 ETag 304）。
+class TfClientLayoutResponse {
+  final bool notModified;
+  final int? statusCode;
+  final String? etag;
+  final Map<String, dynamic>? payload;
+
+  const TfClientLayoutResponse({
     this.notModified = false,
     this.statusCode,
     this.etag,
@@ -1217,7 +1233,6 @@ class TfApiClient {
 
   RSAPublicKey? _cachedPubKey;
   String? _cachedBaseUrl;
-  String? _cachedPem;
   TfServerConfig? _cachedServerConfig;
   String? _cachedAppVersion;
 
@@ -1424,7 +1439,6 @@ class TfApiClient {
     _serverGeneration++;
     _cachedPubKey = null;
     _cachedBaseUrl = null;
-    _cachedPem = null;
     _cachedServerConfig = null;
     // 服务器配置可能已变（换服务器 / 改 HTTPS 开关），
     // 降级状态待下一次 getBaseUrl 重新判定；先撤销避免展示过期提示。
@@ -1451,25 +1465,6 @@ class TfApiClient {
       final pin = community.publicKey;
       if (pin != null) return TfCrypto.parseRsaPublicKey(pin);
     }
-    // 已保存/手动绑定的密钥优先
-    final savedPem = await RsaKeyTrustService.instance.savedKeyFor(
-      RsaKeyTrustService.authorityOfBaseUrl(baseUrl),
-    );
-    _checkServer(generation);
-    if (savedPem != null && savedPem.trim().isNotEmpty) {
-      if (_cachedPubKey != null && _cachedPem == savedPem) {
-        return _cachedPubKey!;
-      }
-      try {
-        final parsed = TfCrypto.parseRsaPublicKey(savedPem);
-        _cachedPubKey = parsed;
-        _cachedBaseUrl = baseUrl;
-        _cachedPem = savedPem;
-        return parsed;
-      } catch (e) {
-        talker.warning('Failed to parse saved RSA public key', e);
-      }
-    }
     if (_cachedPubKey != null && _cachedBaseUrl == baseUrl) {
       return _cachedPubKey!;
     }
@@ -1480,7 +1475,6 @@ class TfApiClient {
     final pubKey = TfCrypto.parseRsaPublicKey(pem);
     _cachedPubKey = pubKey;
     _cachedBaseUrl = baseUrl;
-    _cachedPem = pem;
     return pubKey;
   }
 
@@ -1897,6 +1891,45 @@ class TfApiClient {
     } catch (e) {
       talker.warning('fetchClientTheme failed', e);
       return const TfClientThemeResponse();
+    }
+  }
+
+  /// 拉取布局配置（GET /client/layout），支持 If-None-Match。
+  Future<TfClientLayoutResponse> fetchClientLayout({String? etag}) async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final headers = <String, String>{
+        if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+      };
+      final response = await _getRequest(
+        '$baseUrl/client/layout',
+        headers: headers.isEmpty ? null : headers,
+      );
+      if (response.statusCode == 304) {
+        return TfClientLayoutResponse(
+          notModified: true,
+          statusCode: 304,
+          etag: response.headers['etag'] ?? etag,
+        );
+      }
+      if (response.statusCode != 200) {
+        return TfClientLayoutResponse(statusCode: response.statusCode);
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        return TfClientLayoutResponse(
+          statusCode: response.statusCode,
+          etag: response.headers['etag'],
+        );
+      }
+      return TfClientLayoutResponse(
+        statusCode: 200,
+        etag: response.headers['etag'],
+        payload: Map<String, dynamic>.from(decoded),
+      );
+    } catch (e) {
+      talker.warning('fetchClientLayout failed', e);
+      return const TfClientLayoutResponse();
     }
   }
 

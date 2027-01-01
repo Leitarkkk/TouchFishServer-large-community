@@ -1,9 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:touchfish_client/models/settings_service.dart';
 import 'package:touchfish_client/services/api/tf_crypto.dart';
-import 'package:touchfish_client/services/rsa_key_trust_service.dart';
 
 // AITester's PEM
 const _testPem = '''
@@ -93,67 +90,6 @@ void main() {
 
     test('parseRsaPublicKey rejects garbage', () {
       expect(() => TfCrypto.parseRsaPublicKey('not a pem'), throwsA(anything));
-    });
-  });
-
-  group('RsaKeyTrustService', () {
-    setUp(() {
-      SharedPreferences.setMockInitialValues({});
-      SettingsService.instance.init();
-    });
-
-    test('saves and deletes keys per authority', () async {
-      final service = RsaKeyTrustService.instance;
-      await service.saveKey(_testPem, 'example.com:7001');
-      final saved = await service.savedKeyFor('example.com:7001');
-      expect(saved, isNotNull);
-      expect(saved, TfCrypto.normalizePem(_testPem));
-      expect(await service.hasSavedKey('example.com:7001'), isTrue);
-      expect(await service.hasSavedKey('other.com:7001'), isFalse);
-
-      await service.deleteKey('example.com:7001');
-      expect(await service.savedKeyFor('example.com:7001'), isNull);
-    });
-
-    test('checkKey reports firstTime, matches, changed', () async {
-      final service = RsaKeyTrustService.instance;
-      const authority = 'example.com:7001';
-      final live = TfCrypto.normalizePem(_testPem);
-
-      final first = await service.checkKey(live, authority);
-      expect(first.kind, RsaKeyCheckKind.firstTime);
-      expect(first.dismissed, isFalse);
-      expect(first.liveFingerprint, hasLength(64));
-
-      await service.saveKey(_testPem, authority);
-      final match = await service.checkKey(live, authority);
-      expect(match.kind, RsaKeyCheckKind.matches);
-
-      final other = _testPem.replaceRange(100, 101, 'B');
-      final changed = await service.checkKey(other, authority);
-      expect(changed.kind, RsaKeyCheckKind.changed);
-      expect(changed.liveFingerprint, isNot(changed.savedFingerprint));
-    });
-
-    test('offline check with saved key reports matches', () async {
-      final service = RsaKeyTrustService.instance;
-      await service.saveKey(_testPem, 'offline.com:7001');
-      final result = await service.checkKey(null, 'offline.com:7001');
-      expect(result.kind, RsaKeyCheckKind.matches);
-      expect(result.savedFingerprint, hasLength(64));
-    });
-
-    test('dismiss persists and marks firstTime', () async {
-      final service = RsaKeyTrustService.instance;
-      await service.dismissKey('dismissed.com:7001');
-      final result = await service.checkKey(_testPem, 'dismissed.com:7001');
-      expect(result.kind, RsaKeyCheckKind.firstTime);
-      expect(result.dismissed, isTrue);
-      // 保存密钥后清除 dismissed 标记。
-      await service.saveKey(_testPem, 'dismissed.com:7001');
-      final after = await service.checkKey(_testPem, 'dismissed.com:7001');
-      expect(after.kind, RsaKeyCheckKind.matches);
-      expect(after.dismissed, isFalse);
     });
   });
 }

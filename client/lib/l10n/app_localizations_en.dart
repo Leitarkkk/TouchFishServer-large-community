@@ -7130,4 +7130,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adminThemeNoPermission => 'Only root can edit the theme';
+
+  @override
+  String get layoutBlockPlaceholder => 'This block isn\'t available yet';
+
+  @override
+  String get layoutCustomNoteEmpty => 'No content';
+
+  @override
+  String get layoutInviteTitle => 'Invite pass';
+
+  @override
+  String get layoutInviteCodeLabel => 'Community code';
+
+  @override
+  String get layoutInviteCopy => 'Copy code';
+
+  @override
+  String get layoutInviteCopied => 'Invite code copied';
+
+  @override
+  String get layoutInviteEmpty =>
+      'No invite code is available for this community';
+
+  @override
+  String get layoutCommunityPulseTitle => 'Community pulse';
+
+  @override
+  String get layoutCommunityPulseEmpty =>
+      'Community activity data isn\'t available yet';
 }

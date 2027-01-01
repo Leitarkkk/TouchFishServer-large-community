@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/app_constants.dart';
 import '../l10n/app_localizations.dart';
@@ -13,8 +16,13 @@ import 'code_block.dart';
 
 export '../models/server_info.dart';
 
-/// Shared by the login page and the account tab. No private copy of the list:
-/// notification-driven selection must update the very same surface.
+const String kLayoutDisplayModePrefsKey = 'layout_display_mode_v1';
+
+enum TfCommunityDisplayMode { auto, compat, site }
+
+/// Shared by the login page, standalone community picker, and account tab.
+/// No private copy of the list: notification-driven selection must update the
+/// very same surface.
 class ServerSelector extends StatelessWidget {
   const ServerSelector({super.key, this.onServerChanged, this.resolveCode});
   final Future<DirectoryRecord> Function(String code)? resolveCode;
@@ -50,8 +58,8 @@ class ServerSelector extends StatelessWidget {
                     context: context,
                     useSafeArea: true,
                     isScrollControlled: true,
-                    builder: (_) => _Communities(
-                      resolveCode ?? DirectoryResolver().resolve,
+                    builder: (_) => CommunityListPanel(
+                      resolveCode: resolveCode ?? DirectoryResolver().resolve,
                     ),
                   );
                   if (context.mounted && current != service.active) {
@@ -64,18 +72,81 @@ class ServerSelector extends StatelessWidget {
   }
 }
 
-class _Communities extends StatefulWidget {
-  const _Communities(this.resolveCode);
+/// Reusable community list panel with Ed25519 directory lookup, direct server
+/// entry, per-community `⋮` overflow menu (including display mode preference),
+/// and identity-change confirmation.
+class CommunityListPanel extends StatefulWidget {
+  const CommunityListPanel({
+    super.key,
+    required this.resolveCode,
+    this.embedded = false,
+    this.onSelected,
+  });
+
   final Future<DirectoryRecord> Function(String code) resolveCode;
+  final bool embedded;
+  final ValueChanged<Community>? onSelected;
+
   @override
-  State<_Communities> createState() => _CommunitiesState();
+  State<CommunityListPanel> createState() => _CommunitiesState();
 }
 
-class _CommunitiesState extends State<_Communities> {
+class _CommunitiesState extends State<CommunityListPanel> {
   final service = CommunityService.instance;
   bool _busy = false;
   String? _error;
+  Map<String, TfCommunityDisplayMode> _displayModes = {};
   AppLocalizations get l10n => AppLocalizations.of(context)!;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDisplayModes();
+  }
+
+  Future<void> _loadDisplayModes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(kLayoutDisplayModePrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = Map<String, dynamic>.from(
+        (const JsonDecoder().convert(raw) as Map),
+      );
+      final map = <String, TfCommunityDisplayMode>{};
+      for (final e in decoded.entries) {
+        map[e.key] = switch (e.value) {
+          'compat' => TfCommunityDisplayMode.compat,
+          'site' => TfCommunityDisplayMode.site,
+          _ => TfCommunityDisplayMode.auto,
+        };
+      }
+      if (mounted) setState(() => _displayModes = map);
+    } catch (_) {}
+  }
+
+  Future<void> _setDisplayMode(
+    String communityKey,
+    TfCommunityDisplayMode mode,
+  ) async {
+    final next = Map<String, TfCommunityDisplayMode>.from(_displayModes)
+      ..[communityKey] = mode;
+    setState(() => _displayModes = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        kLayoutDisplayModePrefsKey,
+        const JsonEncoder().convert({
+          for (final e in next.entries) e.key: e.value.name,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  String _modeLabel(TfCommunityDisplayMode mode) => switch (mode) {
+    TfCommunityDisplayMode.compat => '兼容模式',
+    TfCommunityDisplayMode.site => '站点布局',
+    TfCommunityDisplayMode.auto => '自动',
+  };
 
   Future<void> _run(Future<void> Function() task, {bool lookup = false}) async {
     if (_busy) return;
@@ -100,7 +171,12 @@ class _CommunitiesState extends State<_Communities> {
 
   Future<void> _select(String key) async {
     await service.switchTo(key);
-    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+    final selected = service.communities.where((c) => c.key == key).firstOrNull;
+    if (widget.onSelected != null && selected != null) {
+      if (mounted) widget.onSelected!(selected);
+      return;
+    }
+    if (!widget.embedded && mounted && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context);
     }
   }
@@ -235,89 +311,261 @@ class _CommunitiesState extends State<_Communities> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: FractionallySizedBox(
-      heightFactor: 0.72,
-      child: ListenableBuilder(
-        listenable: service,
-        builder: (context, _) => AbsorbPointer(
-          absorbing: _busy || service.switching,
-          child: ListView(
-            padding: const EdgeInsets.all(TFSpace.lg),
-            children: [
-              Text(
-                l10n.communityTitle,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: TFSpace.md),
-              Wrap(
-                spacing: TFSpace.sm,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () => _run(_resolve, lookup: true),
-                    icon: const Icon(Icons.tag),
-                    label: Text(l10n.communityCode),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final listBody = ListenableBuilder(
+      listenable: service,
+      builder: (context, _) => AbsorbPointer(
+        absorbing: _busy || service.switching,
+        child: ListView(
+          padding: EdgeInsets.all(widget.embedded ? TFSpace.xl : TFSpace.lg),
+          shrinkWrap: widget.embedded,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.embedded ? '选择社区' : l10n.communityTitle,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => _run(_direct),
-                    icon: const Icon(Icons.add),
-                    label: Text(l10n.serverAdd),
-                  ),
-                ],
-              ),
-              if (_busy) const LinearProgressIndicator(),
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-              for (final item in service.communities)
-                ListTile(
-                  selected: item.key == service.activeKey,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    item.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    [
-                      if (item.code != null) item.code!,
-                      item.key,
-                      if (item.locked) l10n.communityLocked,
-                    ].join('\n'),
-                  ),
-                  onTap: () => _run(() => _select(item.key)),
-                  trailing: Row(
+                FilledButton.tonalIcon(
+                  onPressed: () => _run(_resolve, lookup: true),
+                  icon: const Icon(Icons.tag, size: 18),
+                  label: Text(l10n.communityCode),
+                ),
+                const SizedBox(width: TFSpace.sm),
+                FilledButton.icon(
+                  onPressed: () => _run(_direct),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(l10n.serverAdd),
+                ),
+              ],
+            ),
+            if (widget.embedded) ...[
+              const SizedBox(height: TFSpace.xs),
+              Text(
+                '先选择要连接的社区，登录成功后才会加载该社区的自定义主题、布局、图标与背景。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: TFSpace.md),
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: TFSpace.sm),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: scheme.error),
+                ),
+              ),
+            if (service.communities.isEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(TFSpace.xl),
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        onPressed: () => item.code == null
-                            ? _run(() => _direct(item))
-                            : _run(() => _resolve(item.code), lookup: true),
-                        icon: Icon(
-                          item.code == null
-                              ? Icons.edit_outlined
-                              : Icons.refresh,
-                        ),
-                        tooltip: item.code == null
-                            ? l10n.serverEdit
-                            : l10n.communityResolve,
+                      Icon(
+                        Icons.dns_outlined,
+                        size: 36,
+                        color: scheme.onSurfaceVariant,
                       ),
-                      IconButton(
-                        onPressed: () => _run(() => _delete(item)),
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: l10n.serverDelete,
+                      const SizedBox(height: TFSpace.sm),
+                      Text(
+                        '尚未添加任何社区，请点击右上角「社区码」或「添加服务器」。',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
                 ),
+              ),
+            for (final item in service.communities) ...[
+              _buildCommunityCard(context, item),
+              const SizedBox(height: TFSpace.sm),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (widget.embedded) return listBody;
+    return SafeArea(
+      child: FractionallySizedBox(heightFactor: 0.72, child: listBody),
+    );
+  }
+
+  Widget _buildCommunityCard(BuildContext context, Community item) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected = item.key == service.activeKey;
+    final mode = _displayModes[item.key] ?? TfCommunityDisplayMode.auto;
+    final initial = item.name.trim().isNotEmpty
+        ? item.name.trim().characters.first.toUpperCase()
+        : 'T';
+    return Card(
+      key: ValueKey('community-card-${item.key}'),
+      color: selected ? scheme.primaryContainer.withValues(alpha: 0.35) : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TFRadius.md),
+        side: BorderSide(
+          color: selected ? scheme.primary : scheme.outlineVariant,
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _run(() => _select(item.key)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TFSpace.md,
+            vertical: TFSpace.md,
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: item.locked
+                    ? scheme.errorContainer
+                    : (selected ? scheme.primary : scheme.secondaryContainer),
+                foregroundColor: item.locked
+                    ? scheme.onErrorContainer
+                    : (selected
+                          ? scheme.onPrimary
+                          : scheme.onSecondaryContainer),
+                child: Text(
+                  initial,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: TFSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (item.code != null) ...[
+                          const SizedBox(width: TFSpace.xs),
+                          Chip(
+                            label: Text(item.code!),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                        const SizedBox(width: TFSpace.xs),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            _modeLabel(mode),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.locked
+                          ? '${item.key} · ${l10n.communityLocked}'
+                          : item.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: item.locked
+                            ? scheme.error
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '更多选项',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (action) {
+                  switch (action) {
+                    case 'mode_auto':
+                      _setDisplayMode(item.key, TfCommunityDisplayMode.auto);
+                    case 'mode_compat':
+                      _setDisplayMode(item.key, TfCommunityDisplayMode.compat);
+                    case 'mode_site':
+                      _setDisplayMode(item.key, TfCommunityDisplayMode.site);
+                    case 'edit_or_refresh':
+                      item.code == null
+                          ? _run(() => _direct(item))
+                          : _run(() => _resolve(item.code), lookup: true);
+                    case 'delete':
+                      _run(() => _delete(item));
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem<String>(
+                    enabled: false,
+                    height: 28,
+                    child: Text('显示模式（按社区本地保存）', style: TextStyle(fontSize: 11)),
+                  ),
+                  CheckedPopupMenuItem<String>(
+                    value: 'mode_auto',
+                    checked: mode == TfCommunityDisplayMode.auto,
+                    child: const Text('自动（默认）'),
+                  ),
+                  CheckedPopupMenuItem<String>(
+                    value: 'mode_compat',
+                    checked: mode == TfCommunityDisplayMode.compat,
+                    child: const Text('始终使用兼容模式'),
+                  ),
+                  CheckedPopupMenuItem<String>(
+                    value: 'mode_site',
+                    checked: mode == TfCommunityDisplayMode.site,
+                    child: const Text('始终使用站点布局'),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem<String>(
+                    value: 'edit_or_refresh',
+                    child: Text(
+                      item.code == null ? l10n.serverEdit : l10n.communityResolve,
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'delete',
+                    child: Text(
+                      l10n.serverDelete,
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DirectForm extends StatefulWidget {

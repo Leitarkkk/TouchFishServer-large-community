@@ -53,6 +53,8 @@ from config_utils import COMMUNITY_MODES, GROUP_CREATE_POLICIES, normalize_commu
 from config_utils import REGISTRATION_MODES, normalize_registration_mode, validate_legal, normalize_legal
 from config_utils import (normalize_theme, validate_theme, normalize_theme_version,
                           ThemeValidationError)
+from config_utils import (normalize_layout, validate_layout, normalize_layout_version,
+                          LayoutValidationError, layout_manifest)
 from config_utils import DEFAULT_MIN_PASSWORD_LENGTH, password_allowed
 from config_utils import MAX_PASSWORD_LENGTH
 from json_store import read_json, update_json
@@ -1161,6 +1163,27 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                 and not isinstance(updated_at, bool)
                 and math.isfinite(updated_at)
                 else None
+            )
+            ret["layout"] = normalize_layout(cfg.get("layout"))
+            ret["layout_version"] = normalize_layout_version(cfg.get("layout_version"))
+            layout_updated_by = cfg.get("layout_updated_by")
+            ret["layout_updated_by"] = (
+                layout_updated_by
+                if isinstance(layout_updated_by, int)
+                and not isinstance(layout_updated_by, bool)
+                else None
+            )
+            layout_updated_at = cfg.get("layout_updated_at")
+            ret["layout_updated_at"] = (
+                layout_updated_at
+                if isinstance(layout_updated_at, (int, float))
+                and not isinstance(layout_updated_at, bool)
+                and math.isfinite(layout_updated_at)
+                else None
+            )
+            draft = cfg.get("layout_draft")
+            ret["layout_draft"] = (
+                normalize_layout(draft) if isinstance(draft, dict) else None
             )
             ret["community_mode"] = normalize_community_mode(cfg.get("community_mode"))
             ret["group_create_policy"] = normalize_group_create_policy(cfg.get("group_create_policy"))
@@ -3598,6 +3621,29 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                         "field": "theme." + exc.field if exc.field else "theme",
                     })
 
+            has_layout = "layout" in req
+            pending_layout = req.get("layout") if has_layout else None
+            has_layout_draft = "layout_draft" in req
+            pending_layout_draft = req.get("layout_draft") if has_layout_draft else None
+            if has_layout:
+                try:
+                    validate_layout(pending_layout, read_config().get("layout"))
+                except LayoutValidationError as exc:
+                    return json.dumps({
+                        "success": False,
+                        "error": "invalid_request",
+                        "field": "layout." + exc.field if exc.field else "layout",
+                    })
+            if has_layout_draft:
+                try:
+                    validate_layout(pending_layout_draft, read_config().get("layout_draft"))
+                except LayoutValidationError as exc:
+                    return json.dumps({
+                        "success": False,
+                        "error": "invalid_request",
+                        "field": "layout_draft." + exc.field if exc.field else "layout_draft",
+                    })
+
             if "invite_fail_rate_limit" in req:
                 updates["invite_fail_rate_limit"] = parse_int_setting(req["invite_fail_rate_limit"], minimum=0)
 
@@ -3735,7 +3781,8 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     return json.dumps({"success": False, "error": "invalid_request"})
 
             if (not updates and pending_features is None
-                    and pending_legal is None and pending_theme is None):
+                    and pending_legal is None and pending_theme is None
+                    and not has_layout and not has_layout_draft):
                 return json.dumps({"success": False, "error": "invalid_request"})
 
             def _apply(current):
@@ -3762,11 +3809,48 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
                     current["theme_version"] = next_version
                     current["theme_updated_by"] = operator_uid
                     current["theme_updated_at"] = time.time()
+                if has_layout:
+                    try:
+                        merged_layout = validate_layout(
+                            pending_layout, current.get("layout")
+                        )
+                    except LayoutValidationError as exc:
+                        raise LayoutValidationError(
+                            "layout." + exc.field if exc.field else "layout",
+                            exc.message,
+                        )
+                    next_layout_version = normalize_layout_version(
+                        current.get("layout_version")
+                    ) + 1
+                    current["layout"] = merged_layout
+                    current["layout_version"] = next_layout_version
+                    current["layout_updated_by"] = operator_uid
+                    current["layout_updated_at"] = time.time()
+                if has_layout_draft:
+                    if pending_layout_draft is None:
+                        current.pop("layout_draft", None)
+                    else:
+                        try:
+                            merged_draft = validate_layout(
+                                pending_layout_draft, current.get("layout_draft")
+                            )
+                        except LayoutValidationError as exc:
+                            raise LayoutValidationError(
+                                "layout_draft." + exc.field if exc.field else "layout_draft",
+                                exc.message,
+                            )
+                        current["layout_draft"] = merged_draft
             cfg = update_config(_apply)
             # 重新加载 ws
             if "reverse_proxy_enabled" in updates or "proxy_count" in updates:
                 apply_proxy_fix(cfg)
             return json.dumps(serialize_server_settings(cfg, include_manage=True), ensure_ascii=False)
+        except LayoutValidationError as exc:
+            return json.dumps({
+                "success": False,
+                "error": "invalid_request",
+                "field": exc.field,
+            })
         except (TypeError, ValueError):
             return json.dumps({"success": False, "error": "invalid_request"})
         except Exception:
@@ -4249,6 +4333,99 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         if _etag_matches(flask_request.headers.get("If-None-Match"), etag):
             return Response(status=304, headers=headers)
         return Response(body, status=200, mimetype="application/json", headers=headers)
+
+    # 公开布局接口：与 /client/theme 相互独立，ETag 各自计算。
+    layout_payload_cache = (None, None, None, None)
+
+    @app.route("/client/layout")
+    def client_layout():
+        nonlocal layout_payload_cache
+        try:
+            cfg = read_config()
+            raw_layout = cfg.get("layout")
+            version = normalize_layout_version(cfg.get("layout_version"))
+        except Exception:
+            raw_layout = None
+            version = 1
+        cached_raw, cached_version, body, etag = layout_payload_cache
+        if cached_raw is not raw_layout or cached_version != version:
+            layout = normalize_layout(raw_layout)
+            payload = {
+                "schema": layout.get("schema", 1),
+                "version": version,
+                "layout": layout,
+            }
+            body = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
+            layout_payload_cache = (raw_layout, version, body, etag)
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+            "Access-Control-Expose-Headers": "ETag",
+        }
+        if _etag_matches(flask_request.headers.get("If-None-Match"), etag):
+            return Response(status=304, headers=headers)
+        return Response(body, status=200, mimetype="application/json", headers=headers)
+
+    @app.route("/client/layout/blocks")
+    def client_layout_blocks():
+        try:
+            manifest = layout_manifest()
+            body = json.dumps(
+                manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+        except Exception:
+            return Response(
+                json.dumps({"error": "unavailable"}),
+                status=503,
+                mimetype="application/json",
+            )
+        etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+            "Access-Control-Expose-Headers": "ETag",
+        }
+        if _etag_matches(flask_request.headers.get("If-None-Match"), etag):
+            return Response(status=304, headers=headers)
+        return Response(body, status=200, mimetype="application/json", headers=headers)
+
+    frames_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "res", "frames")
+    icons_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "res", "icons")
+    backgrounds_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "res", "backgrounds")
+
+    _bitmap_mimetypes = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }
+
+    def _serve_bitmap_asset(base_dir, filename, allowed_exts=(".png",)):
+        safe_name = os.path.basename(filename)
+        ext = os.path.splitext(safe_name)[1].lower()
+        if (safe_name != filename or ext not in allowed_exts
+                or safe_name.startswith(".")):
+            return Response(status=404)
+        path = os.path.join(base_dir, safe_name)
+        if not os.path.isfile(path):
+            return Response(status=404)
+        return send_file(path, mimetype=_bitmap_mimetypes.get(ext, "application/octet-stream"), max_age=86400)
+
+    @app.route("/res/frames/<path:filename>")
+    def get_frame_image(filename):
+        return _serve_bitmap_asset(frames_dir, filename, allowed_exts=(".png",))
+
+    @app.route("/res/icons/<path:filename>")
+    def get_icon_image(filename):
+        return _serve_bitmap_asset(icons_dir, filename, allowed_exts=tuple(_bitmap_mimetypes.keys()))
+
+    @app.route("/res/backgrounds/<path:filename>")
+    def get_background_image(filename):
+        return _serve_bitmap_asset(backgrounds_dir, filename, allowed_exts=tuple(_bitmap_mimetypes.keys()))
 
 
     @api("/auth/platform/bind", methods=["POST"])

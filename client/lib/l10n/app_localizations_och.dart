@@ -6761,4 +6761,31 @@ class AppLocalizationsOch extends AppLocalizations {
 
   @override
   String get adminThemeNoPermission => '唯 root 可編輯主題';
+
+  @override
+  String get layoutBlockPlaceholder => '此區塊尚未可用';
+
+  @override
+  String get layoutCustomNoteEmpty => '尚無內容';
+
+  @override
+  String get layoutInviteTitle => '邀友通行證';
+
+  @override
+  String get layoutInviteCodeLabel => '社羣邀請碼';
+
+  @override
+  String get layoutInviteCopy => '複製邀請碼';
+
+  @override
+  String get layoutInviteCopied => '邀請碼已複製';
+
+  @override
+  String get layoutInviteEmpty => '此社羣尚無可用邀請碼';
+
+  @override
+  String get layoutCommunityPulseTitle => '社羣脈搏';
+
+  @override
+  String get layoutCommunityPulseEmpty => '社羣動態之數尚未接入';
 }

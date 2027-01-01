@@ -48,6 +48,9 @@ class MarkdownRenderer extends StatefulWidget {
   final bool selectable;
   final bool fitContent;
 
+  /// 是否允许渲染远程图片
+  final bool allowImages;
+
   /// 正文字号倍率
   final double contentScale;
 
@@ -58,6 +61,7 @@ class MarkdownRenderer extends StatefulWidget {
     required this.data,
     this.selectable = false,
     this.fitContent = true,
+    this.allowImages = true,
     this.contentScale = 1.0,
     this.selectionContextMenuBuilder,
   });
@@ -78,6 +82,7 @@ String previewMarkdown(String content, {int limit = 200}) {
 class _RenderCacheKey {
   final String data;
   final bool selectable;
+  final bool allowImages;
   final bool spoilerRevealed;
   final double contentScale;
   final ThemeData theme;
@@ -85,6 +90,7 @@ class _RenderCacheKey {
   const _RenderCacheKey({
     required this.data,
     required this.selectable,
+    required this.allowImages,
     required this.spoilerRevealed,
     required this.contentScale,
     required this.theme,
@@ -95,6 +101,7 @@ class _RenderCacheKey {
       other is _RenderCacheKey &&
       other.data == data &&
       other.selectable == selectable &&
+      other.allowImages == allowImages &&
       other.spoilerRevealed == spoilerRevealed &&
       other.contentScale == contentScale &&
       // identical 走快速路径
@@ -105,6 +112,7 @@ class _RenderCacheKey {
   int get hashCode => Object.hash(
     data,
     selectable,
+    allowImages,
     spoilerRevealed,
     contentScale,
     theme.hashCode,
@@ -169,6 +177,7 @@ class _MarkdownRendererState extends State<MarkdownRenderer> {
     final cacheKey = _RenderCacheKey(
       data: widget.data,
       selectable: widget.selectable,
+      allowImages: widget.allowImages,
       spoilerRevealed: _spoilerRevealed,
       contentScale: contentScale,
       theme: theme,
@@ -372,6 +381,9 @@ class _MarkdownRendererState extends State<MarkdownRenderer> {
                 ),
                 ImgConfig(
                   builder: (url, attributes) {
+                    if (!widget.allowImages) {
+                      return const SizedBox.shrink();
+                    }
                     final uri = Uri.tryParse(url);
                     if (uri == null) {
                       return const SizedBox.shrink();
