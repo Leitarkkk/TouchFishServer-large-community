@@ -19,6 +19,7 @@ import 'domain_trust_service.dart';
 import 'external_auth_service.dart';
 import 'feature_flags.dart';
 import 'file_cache_service.dart';
+import 'layout_compat_service.dart';
 import 'layout_config_service.dart';
 import 'local_message_store.dart';
 import 'media_proxy_service.dart';
@@ -362,6 +363,7 @@ class CommunityService extends ChangeNotifier {
     if (!changed) return;
     TfApiClient.instance.invalidateCache();
     ExternalAuthService.instance.clear();
+    LayoutCompatService.instance.clearSessionOverrides();
     await ServerBrandingService.instance.reset();
     final prefix = key == null ? 'no_community_' : prefixFor(key);
     FileCacheService.selectCommunity(key ?? '');

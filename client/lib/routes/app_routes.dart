@@ -52,7 +52,9 @@ import '../screens/forward_screen.dart';
 import '../models/message_model.dart';
 import '../services/auth_state.dart';
 import '../services/feature_flags.dart';
+import '../services/layout_compat_service.dart';
 import '../services/layout_config_service.dart';
+import '../widgets/layout/blocks/chat_blocks.dart';
 import '../widgets/lock_gate.dart';
 import '../widgets/session_restore_gate.dart';
 import '../utils/shell_layout_resolver.dart';
@@ -250,16 +252,17 @@ class AppRoutes {
 
   /// 聊天占位
   static Widget _chatPlaceholder(BuildContext context) {
-    return Container(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: Center(
-        child: Text(
-          AppLocalizations.of(context)!.chatSelectPlaceholder,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        LayoutConfigService.instance,
+        LayoutCompatService.instance,
+      ]),
+      builder: (context, _) {
+        final effective = LayoutCompatService.instance.resolveEffectiveConfig(
+          LayoutConfigService.instance.config,
+        );
+        return TfChatEmptyDetailView(layoutConfigOverride: effective);
+      },
     );
   }
 
@@ -339,7 +342,9 @@ class AppRoutes {
       path == communities || path == login || path == welcome;
 
   static String shellHomeRoute() => tfShellHomeRoute(
-    LayoutConfigService.instance.config.shell,
+    LayoutCompatService.instance
+        .resolveEffectiveConfig(LayoutConfigService.instance.config)
+        .shell,
     announcementEnabled: FeatureFlags.instance.announcement,
     forumEnabled: FeatureFlags.instance.forum,
   );

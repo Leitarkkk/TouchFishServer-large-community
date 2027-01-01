@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/layout_config.dart';
 import '../../routes/app_routes.dart';
+import '../../services/community_service.dart';
+import '../../services/layout_compat_service.dart';
 import '../../services/theme_config_service.dart';
 import '../../theme/tokens.dart';
 import 'tf_layout_icon.dart';
@@ -49,6 +51,7 @@ class TFShellAppBar extends StatelessWidget {
   final VoidCallback? onBrandTap;
   final VoidCallback? onSearchTap;
   final VoidCallback? onAccountTap;
+  final bool showDisplayModeMenu;
 
   const TFShellAppBar({
     super.key,
@@ -58,6 +61,7 @@ class TFShellAppBar extends StatelessWidget {
     this.onBrandTap,
     this.onSearchTap,
     this.onAccountTap,
+    this.showDisplayModeMenu = false,
   });
 
   @override
@@ -65,9 +69,14 @@ class TFShellAppBar extends StatelessWidget {
     if (config.mode == 'hidden') return const SizedBox.shrink();
 
     final scheme = Theme.of(context).colorScheme;
+    final highContrast = MediaQuery.highContrastOf(context);
     final height = tfShellAppBarHeight(config.height);
-    final tintAlpha = tfShellAppBarOpacityAlpha(config.opacity);
-    final blurSigma = tfShellAppBarBlurSigma(config.blur);
+    final tintAlpha = highContrast
+        ? 1.0
+        : tfShellAppBarOpacityAlpha(config.opacity);
+    final blurSigma = highContrast
+        ? 0.0
+        : tfShellAppBarBlurSigma(config.blur);
     final items = tfEffectiveShellAppBarItems(config);
 
     final isFloating = config.mode == 'floating';
@@ -119,6 +128,7 @@ class TFShellAppBar extends StatelessWidget {
               children: [
                 ?leading,
                 for (final item in items) _buildItem(context, item),
+                if (showDisplayModeMenu) _buildDisplayModeMenu(context),
               ],
             ),
           ),
@@ -188,6 +198,55 @@ class TFShellAppBar extends StatelessWidget {
           return;
         }
         GoRouter.maybeOf(context)?.push(AppRoutes.universalSearch);
+      },
+    );
+  }
+
+  Widget _buildDisplayModeMenu(BuildContext context) {
+    final compat = LayoutCompatService.instance;
+    return ListenableBuilder(
+      listenable: compat,
+      builder: (context, _) {
+        final communityKey = CommunityService.instance.activeKey;
+        final mode = communityKey == null
+            ? TfCommunityDisplayMode.auto
+            : compat.modeFor(communityKey);
+        return PopupMenuButton<TfCommunityDisplayMode>(
+          key: const ValueKey('tf-shell-appbar-item-display-mode'),
+          tooltip: '显示模式',
+          icon: Icon(
+            mode == TfCommunityDisplayMode.compat
+                ? Icons.layers_clear_outlined
+                : Icons.display_settings_outlined,
+            size: 20,
+          ),
+          onSelected: (selected) {
+            if (communityKey == null) return;
+            compat.setMode(communityKey, selected);
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem<TfCommunityDisplayMode>(
+              enabled: false,
+              height: 28,
+              child: Text('显示模式（按社区本地保存）', style: TextStyle(fontSize: 11)),
+            ),
+            CheckedPopupMenuItem<TfCommunityDisplayMode>(
+              value: TfCommunityDisplayMode.auto,
+              checked: mode == TfCommunityDisplayMode.auto,
+              child: const Text('自动（默认）'),
+            ),
+            CheckedPopupMenuItem<TfCommunityDisplayMode>(
+              value: TfCommunityDisplayMode.compat,
+              checked: mode == TfCommunityDisplayMode.compat,
+              child: const Text('始终使用兼容模式'),
+            ),
+            CheckedPopupMenuItem<TfCommunityDisplayMode>(
+              value: TfCommunityDisplayMode.site,
+              checked: mode == TfCommunityDisplayMode.site,
+              child: const Text('始终使用站点布局'),
+            ),
+          ],
+        );
       },
     );
   }

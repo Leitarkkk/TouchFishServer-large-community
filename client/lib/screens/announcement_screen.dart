@@ -8,6 +8,7 @@ import '../models/layout_config.dart';
 import '../models/notification_model.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_state.dart';
+import '../services/layout_compat_service.dart';
 import '../services/layout_config_service.dart';
 import '../services/notification_service.dart';
 import '../theme/tokens.dart';
@@ -56,6 +57,7 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     super.initState();
     registerAnnouncementLayoutBlocks();
     LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
     _notificationService.addListener(_onNotificationsChanged);
     _load();
   }
@@ -85,6 +87,7 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     _router?.routerDelegate.removeListener(_onRouteChanged);
     _notificationService.removeListener(_onNotificationsChanged);
     LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
     _layoutRefresh.dispose();
     super.dispose();
   }
@@ -233,7 +236,10 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
     final config =
-        widget.layoutConfigOverride ?? LayoutConfigService.instance.config;
+        widget.layoutConfigOverride ??
+        LayoutCompatService.instance.resolveEffectiveConfig(
+          LayoutConfigService.instance.config,
+        );
     final notificationAction = _buildNotificationAction(
       l10n,
       badgeCount,

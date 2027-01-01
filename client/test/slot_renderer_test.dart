@@ -230,21 +230,51 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('free mode falls back to vertical block list', (tester) async {
+    testWidgets('free mode renders positioned blocks inside a Stack', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         _harness(
-          _slot([
-            _block('a', title: 'First'),
-            _block('b', title: 'Second'),
-          ], mode: TfLayoutSlotMode.free),
+          TfSlotRenderer(
+            slot: const TfSlotLayout(
+              mode: TfLayoutSlotMode.free,
+              designWidth: 600,
+              blocks: [
+                TfLayoutBlock(
+                  id: 'a',
+                  type: 'custom_note',
+                  title: 'First',
+                  x: 0,
+                  y: 10,
+                  w: 50,
+                  h: 120,
+                  z: 1,
+                ),
+                TfLayoutBlock(
+                  id: 'b',
+                  type: 'custom_note',
+                  title: 'Second',
+                  x: 40,
+                  y: 80,
+                  w: 50,
+                  h: 140,
+                  z: 2,
+                ),
+              ],
+            ),
+            page: 'forum',
+            size: TfLayoutSize.expanded,
+            config: TfLayoutConfig.builtIn,
+          ),
         ),
       );
       expect(find.byType(TfLayoutSurface), findsNothing);
       expect(find.text('First'), findsOneWidget);
       expect(find.text('Second'), findsOneWidget);
-      final firstTop = tester.getTopLeft(find.text('First')).dy;
-      final secondTop = tester.getTopLeft(find.text('Second')).dy;
-      expect(firstTop, lessThan(secondTop));
+      expect(find.byType(Positioned), findsNWidgets(2));
+      final firstTop = tester.getTopLeft(find.byKey(const ValueKey('tf-block-a'))).dy;
+      final secondTop = tester.getTopLeft(find.byKey(const ValueKey('tf-block-b'))).dy;
+      expect(secondTop - firstTop, closeTo(70.0, 0.5));
       expect(find.byType(Row), findsNothing);
       expect(tester.takeException(), isNull);
     });

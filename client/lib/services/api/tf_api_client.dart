@@ -2029,6 +2029,32 @@ class TfApiClient {
     return TfServerConfig.fromJson(data);
   }
 
+  /// 拉取服务端布局草稿（仅 root 管理端可用）。
+  /// 复用 POST /auth/server_settings/query，返回 data['layout_draft']。
+  Future<Map<String, dynamic>?> fetchLayoutDraft(
+    int uid,
+    String? password,
+  ) async {
+    try {
+      final result = await secretPost(
+        '/auth/server_settings/query',
+        const {},
+        uid: uid,
+        password: password,
+      );
+      final data = _parseJsonMap(result);
+      if (data == null) return null;
+      final rawDraft = data['layout_draft'];
+      if (rawDraft is Map) {
+        return Map<String, dynamic>.from(rawDraft);
+      }
+      return null;
+    } catch (e) {
+      talker.warning('fetchLayoutDraft failed', e);
+      return null;
+    }
+  }
+
   Future<TfServerConfig?> updateServerSettings(
     int uid,
     String? password, {

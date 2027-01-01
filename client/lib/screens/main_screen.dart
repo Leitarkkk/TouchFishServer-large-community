@@ -13,6 +13,7 @@ import '../services/auth_state.dart';
 import '../services/chat_data_service.dart';
 import '../services/feature_flags.dart';
 import '../services/forum_pending_service.dart';
+import '../services/layout_compat_service.dart';
 import '../services/layout_config_service.dart';
 import '../services/notification_service.dart';
 import '../services/ticket_inbox_service.dart';
@@ -20,6 +21,7 @@ import '../theme/tokens.dart';
 import '../utils/haptics.dart';
 import '../widgets/app_alert_dialog.dart' show isDesktopWindowed;
 import '../widgets/command_palette.dart';
+import '../widgets/layout/layout_compat_guard.dart';
 import '../widgets/layout/tf_layout_icon.dart';
 import '../widgets/layout/tf_shell_app_bar.dart';
 import '../widgets/ui/glass_surface.dart';
@@ -154,7 +156,10 @@ class _MainScreenState extends State<MainScreen> {
           selectedIcon: Icons.admin_panel_settings,
         ),
     ];
-    final nav = LayoutConfigService.instance.config.shell.nav;
+    final nav = LayoutCompatService.instance
+        .resolveEffectiveConfig(LayoutConfigService.instance.config)
+        .shell
+        .nav;
     return tfOrderShellNav<_NavDestinationConfig>(
       base,
       nav,
@@ -276,13 +281,16 @@ class _MainScreenState extends State<MainScreen> {
           AuthState.instance,
           FeatureFlags.instance,
           LayoutConfigService.instance,
+          LayoutCompatService.instance,
         ]),
         builder: (context, _) {
           final l10n = AppLocalizations.of(context)!;
           final width = MediaQuery.sizeOf(context).width;
           final compact = tfIsCompactShellWidth(width);
           final layoutService = LayoutConfigService.instance;
-          final shell = layoutService.config.shell;
+          final effectiveConfig = LayoutCompatService.instance
+              .resolveEffectiveConfig(layoutService.config);
+          final shell = effectiveConfig.shell;
           final destinations = _buildDestinations(l10n, compact: compact);
           final currentBranch = _currentBranchFromChild();
           final selectedIndex = destinations.indexWhere(
@@ -310,6 +318,7 @@ class _MainScreenState extends State<MainScreen> {
                   config: shell.appBar,
                   title: shellTitle,
                   leading: drawerMenuButton,
+                  showDisplayModeMenu: true,
                   onBrandTap: () => context.go(AppRoutes.shellHomeRoute()),
                   onAccountTap: () => _goToBranchByKey(
                     context,
@@ -559,10 +568,12 @@ class _MainScreenState extends State<MainScreen> {
   }) {
     final animated = TfShellChromeScope(
       hasShellAppBar: hasShellAppBar,
-      child: _TabBlurResolve(
-        index: selectedIndex,
-        hasBackgroundImage: hasBackgroundImage,
-        child: KeyedSubtree(key: _childKey, child: widget.child),
+      child: TfLayoutCompatGuard(
+        child: _TabBlurResolve(
+          index: selectedIndex,
+          hasBackgroundImage: hasBackgroundImage,
+          child: KeyedSubtree(key: _childKey, child: widget.child),
+        ),
       ),
     );
 

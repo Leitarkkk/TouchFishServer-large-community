@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/app_state.dart';
+import '../../models/layout_block_specs.dart';
 import '../../models/layout_config.dart';
 import '../../services/api/tf_api_client.dart';
 import '../../services/layout_image_loader.dart';
@@ -14,16 +15,86 @@ import '../../theme/layout_style_mapper.dart';
 import '../../theme/tokens.dart';
 import 'block_registry.dart';
 
+/// Metadata attached via [MetaData] around every rendered layout block so
+/// decoupled compatibility checkers can inspect rendered bounds, overlap
+/// permissions, and minimum constraints without importing renderer internals.
+class TfRenderedBlockMeta {
+  final String blockId;
+  final String blockType;
+  final bool allowOverlap;
+  final bool isFixedHeight;
+  final double minWidth;
+  final double minHeight;
+  final bool isInteractive;
+
+  const TfRenderedBlockMeta({
+    required this.blockId,
+    required this.blockType,
+    required this.allowOverlap,
+    required this.isFixedHeight,
+    required this.minWidth,
+    required this.minHeight,
+    required this.isInteractive,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'tf_layout_block': true,
+    'id': blockId,
+    'type': blockType,
+    'overlap': allowOverlap,
+    'fixed_height': isFixedHeight,
+    'min_w': minWidth,
+    'min_h': minHeight,
+    'interactive': isInteractive,
+  };
+}
+
+/// Tracks layout block IDs that recently threw during synchronous build so
+/// runtime compatibility checkers can flag broken blocks.
+class TfBlockErrorReporter {
+  const TfBlockErrorReporter._();
+
+  static final ValueNotifier<Set<String>> recentErrorBlockIds =
+      ValueNotifier<Set<String>>(const <String>{});
+
+  static void report(String blockId) {
+    if (blockId.isEmpty) return;
+    final current = recentErrorBlockIds.value;
+    if (current.contains(blockId)) return;
+    recentErrorBlockIds.value = Set<String>.unmodifiable({
+      ...current,
+      blockId,
+    });
+  }
+
+  static void clear(String blockId) {
+    if (blockId.isEmpty) return;
+    final current = recentErrorBlockIds.value;
+    if (!current.contains(blockId)) return;
+    final next = Set<String>.from(current)..remove(blockId);
+    recentErrorBlockIds.value = next.isEmpty
+        ? const <String>{}
+        : Set<String>.unmodifiable(next);
+  }
+
+  static void reset() {
+    if (recentErrorBlockIds.value.isEmpty) return;
+    recentErrorBlockIds.value = const <String>{};
+  }
+}
+
 /// Catches synchronous errors thrown while building a layout block and renders
 /// a safe placeholder card instead. This only guards the block's own builder
 /// invocation, not arbitrary errors raised later by its descendants.
 class TfBlockErrorBoundary extends StatelessWidget {
+  final String? blockId;
   final String blockType;
   final String? title;
   final WidgetBuilder builder;
 
   const TfBlockErrorBoundary({
     super.key,
+    this.blockId,
     required this.blockType,
     this.title,
     required this.builder,
@@ -31,9 +102,18 @@ class TfBlockErrorBoundary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final id = blockId;
     try {
-      return builder(context);
+      final built = builder(context);
+      if (id != null &&
+          TfBlockErrorReporter.recentErrorBlockIds.value.contains(id)) {
+        TfBlockErrorReporter.clear(id);
+      }
+      return built;
     } catch (_) {
+      if (id != null) {
+        TfBlockErrorReporter.report(id);
+      }
       return _TfBlockErrorPlaceholder(blockType: blockType, title: title);
     }
   }
@@ -104,9 +184,18 @@ class _SlotRowEntry {
 /// Renders a single [TfSlotLayout]'s blocks for a page and size.
 ///
 /// Grid slots flow blocks through a 12-column layout using proportional
-/// [Expanded] flex. Free-mode slots currently fall back to a vertical stack
-/// (P1); free canvas positioning is implemented in P2.3.
+/// [Expanded] flex. Free-mode slots position blocks on a scaled canvas sorted
+/// by [TfLayoutBlock.z] with fixed frame heights and clipped overflow.
 class TfSlotRenderer extends StatelessWidget {
+  static const Set<String> _selfScrollingBlockTypes = {
+    'message_panel',
+    'conversation_list',
+    'topic_stream',
+    'announcement_feed',
+    'member_list',
+    'shared_files',
+  };
+
   final TfSlotLayout slot;
   final String page;
   final TfLayoutSize size;
@@ -130,21 +219,102 @@ class TfSlotRenderer extends StatelessWidget {
   Widget build(BuildContext context) {
     if (slot.blocks.isEmpty) return const SizedBox.shrink();
     if (slot.mode == TfLayoutSlotMode.free) {
-      return _buildFreeFallback(context);
+      return _buildFreeCanvas(context);
     }
     return _buildGrid(context);
   }
 
-  Widget _buildFreeFallback(BuildContext context) {
-    final children = <Widget>[];
-    for (var i = 0; i < slot.blocks.length; i++) {
-      if (i > 0) children.add(SizedBox(height: spacing));
-      children.add(_buildBlock(context, slot.blocks[i]));
-    }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: children,
+  Widget _buildFreeCanvas(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final designWidth = slot.designWidth > 0
+            ? slot.designWidth.toDouble()
+            : 390.0;
+        final rawWidth = constraints.maxWidth;
+        final actualWidth = rawWidth.isFinite && rawWidth > 0
+            ? rawWidth
+            : designWidth;
+        final scale = actualWidth / designWidth;
+        final maxCanvasHeight = kLayoutMaxFreeCanvasHeight * scale;
+
+        final indexed = <({int index, TfLayoutBlock block})>[
+          for (var i = 0; i < slot.blocks.length; i++)
+            (index: i, block: slot.blocks[i]),
+        ];
+        indexed.sort((a, b) {
+          final cmp = a.block.z.compareTo(b.block.z);
+          return cmp != 0 ? cmp : a.index.compareTo(b.index);
+        });
+
+        var canvasHeight = 0.0;
+        final positioned = <Widget>[];
+        for (final entry in indexed) {
+          final block = entry.block;
+          final spec = kLayoutBlocks[block.type];
+          final forceFullWidth =
+              size == TfLayoutSize.compact &&
+              (spec?.fullWidthOnCompact ?? false);
+
+          final left = forceFullWidth
+              ? 0.0
+              : ((block.x ?? 0).toDouble() / 100.0) * actualWidth;
+          final width = forceFullWidth
+              ? actualWidth
+              : (((block.w ?? 100).toDouble() / 100.0) * actualWidth).clamp(
+                  1.0,
+                  actualWidth,
+                );
+          final top = (block.y ?? 0).toDouble() * scale;
+          final height =
+              ((block.h ?? (spec?.defaultHeight ?? 180)).toDouble() * scale)
+                  .clamp(1.0, maxCanvasHeight);
+          canvasHeight = math.max(canvasHeight, top + height);
+
+          final builtBlock = _buildBlockContent(context, block);
+          final Widget scrollWrapped =
+              _selfScrollingBlockTypes.contains(block.type)
+              ? builtBlock
+              : SingleChildScrollView(child: builtBlock);
+
+          Widget item = MetaData(
+            metaData: _buildMeta(block, isFixedHeight: true).toMap(),
+            behavior: HitTestBehavior.translucent,
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: ClipRect(child: scrollWrapped),
+            ),
+          );
+          if (block.rotate != 0) {
+            item = Transform.rotate(
+              angle: block.rotate.toDouble() * math.pi / 180.0,
+              alignment: Alignment.center,
+              child: item,
+            );
+          }
+          positioned.add(
+            Positioned(
+              left: left,
+              top: top,
+              width: width,
+              height: height,
+              child: KeyedSubtree(
+                key: ValueKey('tf-block-${block.id}'),
+                child: item,
+              ),
+            ),
+          );
+        }
+
+        final clampedCanvasHeight = canvasHeight.clamp(0.0, maxCanvasHeight);
+        return ClipRect(
+          child: SizedBox(
+            width: actualWidth,
+            height: clampedCanvasHeight,
+            child: Stack(clipBehavior: Clip.none, children: positioned),
+          ),
+        );
+      },
     );
   }
 
@@ -195,23 +365,49 @@ class TfSlotRenderer extends StatelessWidget {
     );
   }
 
+  TfRenderedBlockMeta _buildMeta(
+    TfLayoutBlock block, {
+    required bool isFixedHeight,
+  }) {
+    final spec = kLayoutBlocks[block.type];
+    return TfRenderedBlockMeta(
+      blockId: block.id,
+      blockType: block.type,
+      allowOverlap: block.overlap,
+      isFixedHeight: isFixedHeight,
+      minWidth: (spec?.minWidth ?? 0).toDouble(),
+      minHeight: (spec?.minHeight ?? 0).toDouble(),
+      isInteractive: block.type != 'custom_note' && block.type != 'masthead',
+    );
+  }
+
   Widget _buildBlock(BuildContext context, TfLayoutBlock block) {
+    return KeyedSubtree(
+      key: ValueKey('tf-block-${block.id}'),
+      child: MetaData(
+        metaData: _buildMeta(block, isFixedHeight: false).toMap(),
+        behavior: HitTestBehavior.translucent,
+        child: _buildBlockContent(context, block),
+      ),
+    );
+  }
+
+  Widget _buildBlockContent(BuildContext context, TfLayoutBlock block) {
     final scope = TfLayoutBlockContext(page: page, size: size, config: config);
     final child = TfBlockErrorBoundary(
+      blockId: block.id,
       blockType: block.type,
       title: block.title,
       builder: (ctx) => TfLayoutBlockRegistry.build(ctx, block, scope),
     );
 
-    final Widget wrapped;
     if (blockWrapper != null) {
-      wrapped = blockWrapper!(context, block, child);
-    } else if (applyBlockStyle && _hasBlockStyleOverride(block)) {
-      wrapped = _buildDefaultWrapper(context, block, child);
-    } else {
-      wrapped = child;
+      return blockWrapper!(context, block, child);
     }
-    return KeyedSubtree(key: ValueKey('tf-block-${block.id}'), child: wrapped);
+    if (applyBlockStyle && _hasBlockStyleOverride(block)) {
+      return _buildDefaultWrapper(context, block, child);
+    }
+    return child;
   }
 
   bool _hasBlockStyleOverride(TfLayoutBlock block) {

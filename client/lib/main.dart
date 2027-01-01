@@ -24,6 +24,7 @@ import 'theme/background_resolver.dart';
 import 'theme/seed_paper.dart';
 import 'theme/server_background_image.dart';
 import 'theme/theme_mapper.dart';
+import 'services/layout_compat_service.dart';
 import 'services/layout_config_service.dart';
 import 'services/theme_config_service.dart';
 import 'widgets/layout/layout_block_install.dart';
@@ -146,6 +147,7 @@ Future<void> main() async {
     await SettingsService.instance.init();
     registerAllLayoutBlocks();
     await CommunityService.instance.init();
+    await LayoutCompatService.instance.init();
     await SecurityNoticeService.instance.init();
     // 重新加载已配置的字体，避免重启后回退到系统默认字体。
     final configuredFont = AppState.instance.fontFamily;
@@ -245,6 +247,7 @@ Future<void> main() async {
     if (!hasSavedSession) {
       ThemeConfigService.instance.clearToBuiltIn();
       LayoutConfigService.instance.clearToBuiltIn();
+      LayoutCompatService.instance.clearSessionOverrides();
     }
 
     runApp(
@@ -708,6 +711,7 @@ class _TouchFishAppState extends State<TouchFishApp>
     } else {
       ThemeConfigService.instance.clearToBuiltIn();
       LayoutConfigService.instance.clearToBuiltIn();
+      LayoutCompatService.instance.clearSessionOverrides();
       NotificationService.instance.stopPolling();
       ForumPendingService.instance.stopWatching();
       AppNotificationService.instance.clear();

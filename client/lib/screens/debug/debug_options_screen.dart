@@ -4,7 +4,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/app_alert_dialog.dart';
 import '../../services/app_update_flow.dart';
+import '../../services/auth_state.dart';
 import '../../services/chat_data_service.dart';
+import '../../services/layout_config_service.dart';
 import '../../services/snackbar_service.dart';
 import './api_test_screen.dart';
 import './markdown_test_screen.dart';
@@ -200,6 +202,45 @@ class DebugOptionsScreen extends StatelessWidget {
             onTap: () => AppUpdateFlow.instance.forceUpdateFlow(context),
           ),
           const Divider(height: 1),
+          if (AuthState.instance.currentUser?.isRoot == true) ...[
+            ListenableBuilder(
+              listenable: LayoutConfigService.instance,
+              builder: (context, _) {
+                final layoutService = LayoutConfigService.instance;
+                final enabled = layoutService.draftPreviewEnabled;
+                return SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  secondary: Icon(
+                    Icons.preview_outlined,
+                    color: colorScheme.primary,
+                  ),
+                  title: const Text('布局草稿预览（layout_draft）'),
+                  subtitle: Text(
+                    enabled
+                        ? '正在预览服务端未发布草稿，右上角显示兼容检测诊断。'
+                        : '仅 root 可用：拉取服务端 layout_draft 并临时预览效果。',
+                  ),
+                  value: enabled,
+                  onChanged: (next) async {
+                    if (!next) {
+                      layoutService.disableDraftPreview();
+                      TouchFishSnackbarService.instance.show('已退出布局草稿预览');
+                      return;
+                    }
+                    final ok = await layoutService.enableDraftPreview();
+                    if (!context.mounted) return;
+                    TouchFishSnackbarService.instance.show(
+                      ok
+                          ? '已开启布局草稿预览'
+                          : '当前服务端暂无可用的 layout_draft 草稿',
+                      type: ok ? SnackbarType.info : SnackbarType.warning,
+                    );
+                  },
+                );
+              },
+            ),
+            const Divider(height: 1),
+          ],
         ],
       ),
     );

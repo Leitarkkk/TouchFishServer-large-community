@@ -16,6 +16,7 @@ import '../services/auth_state.dart';
 import '../services/api/tf_api_client.dart';
 import '../models/app_state.dart';
 import '../models/layout_config.dart';
+import '../services/layout_compat_service.dart';
 import '../services/layout_config_service.dart';
 import '../services/notification_service.dart';
 import '../services/ticket_inbox_service.dart';
@@ -48,6 +49,7 @@ class _AccountScreenState extends State<AccountScreen> {
     super.initState();
     registerAccountLayoutBlocks();
     LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
     _notificationService.addListener(_onNotificationsChanged);
     TicketInboxService.instance.addListener(_onTicketInboxChanged);
     AuthState.instance.addListener(_onAuthChanged);
@@ -91,6 +93,7 @@ class _AccountScreenState extends State<AccountScreen> {
   @override
   void dispose() {
     LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
     _notificationService.removeListener(_onNotificationsChanged);
     TicketInboxService.instance.removeListener(_onTicketInboxChanged);
     AuthState.instance.removeListener(_onAuthChanged);
@@ -184,7 +187,9 @@ class _AccountScreenState extends State<AccountScreen> {
     }
 
     final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
-    final config = LayoutConfigService.instance.config;
+    final config = LayoutCompatService.instance.resolveEffectiveConfig(
+      LayoutConfigService.instance.config,
+    );
     final pageLayout = config.hasPageConfig('account', size)
         ? config.pageLayout('account', size)
         : null;

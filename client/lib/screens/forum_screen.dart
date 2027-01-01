@@ -6,6 +6,7 @@ import '../models/layout_config.dart';
 import '../routes/app_routes.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
+import '../services/layout_compat_service.dart';
 import '../services/layout_config_service.dart';
 import '../theme/tokens.dart';
 import '../widgets/account/profile_picture.dart';
@@ -61,6 +62,7 @@ class _ForumScreenState extends State<ForumScreen> {
     _loggedInWhenLoaded = AuthState.instance.isLoggedIn;
     AuthState.instance.addListener(_onAuthChanged);
     LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
     _loadForums();
   }
 
@@ -94,6 +96,7 @@ class _ForumScreenState extends State<ForumScreen> {
   void dispose() {
     AuthState.instance.removeListener(_onAuthChanged);
     LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
     _router?.routerDelegate.removeListener(_onRouteChanged);
     super.dispose();
   }
@@ -300,7 +303,9 @@ class _ForumScreenState extends State<ForumScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
-    final config = LayoutConfigService.instance.config;
+    final config = LayoutCompatService.instance.resolveEffectiveConfig(
+      LayoutConfigService.instance.config,
+    );
     if (!config.hasPageConfig('forum', size)) {
       return widget.isAside
           ? _buildAside(context, l10n)

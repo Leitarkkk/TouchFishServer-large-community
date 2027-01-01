@@ -1,7 +1,6 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/app_constants.dart';
 import '../l10n/app_localizations.dart';
@@ -9,16 +8,15 @@ import '../models/server_info.dart';
 import '../services/api/tf_crypto.dart';
 import '../services/community_service.dart';
 import '../services/directory_resolver.dart';
+import '../services/layout_compat_service.dart';
 import '../services/server_branding_service.dart';
 import '../theme/tokens.dart';
 import 'app_alert_dialog.dart';
 import 'code_block.dart';
 
 export '../models/server_info.dart';
-
-const String kLayoutDisplayModePrefsKey = 'layout_display_mode_v1';
-
-enum TfCommunityDisplayMode { auto, compat, site }
+export '../services/layout_compat_service.dart'
+    show kLayoutDisplayModePrefsKey, TfCommunityDisplayMode;
 
 /// Shared by the login page, standalone community picker, and account tab.
 /// No private copy of the list: notification-driven selection must update the
@@ -93,53 +91,17 @@ class CommunityListPanel extends StatefulWidget {
 
 class _CommunitiesState extends State<CommunityListPanel> {
   final service = CommunityService.instance;
+  final compatService = LayoutCompatService.instance;
   bool _busy = false;
   String? _error;
-  Map<String, TfCommunityDisplayMode> _displayModes = {};
   AppLocalizations get l10n => AppLocalizations.of(context)!;
 
   @override
   void initState() {
     super.initState();
-    _loadDisplayModes();
-  }
-
-  Future<void> _loadDisplayModes() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(kLayoutDisplayModePrefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = Map<String, dynamic>.from(
-        (const JsonDecoder().convert(raw) as Map),
-      );
-      final map = <String, TfCommunityDisplayMode>{};
-      for (final e in decoded.entries) {
-        map[e.key] = switch (e.value) {
-          'compat' => TfCommunityDisplayMode.compat,
-          'site' => TfCommunityDisplayMode.site,
-          _ => TfCommunityDisplayMode.auto,
-        };
-      }
-      if (mounted) setState(() => _displayModes = map);
-    } catch (_) {}
-  }
-
-  Future<void> _setDisplayMode(
-    String communityKey,
-    TfCommunityDisplayMode mode,
-  ) async {
-    final next = Map<String, TfCommunityDisplayMode>.from(_displayModes)
-      ..[communityKey] = mode;
-    setState(() => _displayModes = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        kLayoutDisplayModePrefsKey,
-        const JsonEncoder().convert({
-          for (final e in next.entries) e.key: e.value.name,
-        }),
-      );
-    } catch (_) {}
+    if (!compatService.initialized) {
+      unawaited(compatService.init());
+    }
   }
 
   String _modeLabel(TfCommunityDisplayMode mode) => switch (mode) {
@@ -315,7 +277,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final listBody = ListenableBuilder(
-      listenable: service,
+      listenable: Listenable.merge([service, compatService]),
       builder: (context, _) => AbsorbPointer(
         absorbing: _busy || service.switching,
         child: ListView(
@@ -406,7 +368,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = item.key == service.activeKey;
-    final mode = _displayModes[item.key] ?? TfCommunityDisplayMode.auto;
+    final mode = compatService.modeFor(item.key);
     final initial = item.name.trim().isNotEmpty
         ? item.name.trim().characters.first.toUpperCase()
         : 'T';
@@ -510,11 +472,26 @@ class _CommunitiesState extends State<CommunityListPanel> {
                 onSelected: (action) {
                   switch (action) {
                     case 'mode_auto':
-                      _setDisplayMode(item.key, TfCommunityDisplayMode.auto);
+                      unawaited(
+                        compatService.setMode(
+                          item.key,
+                          TfCommunityDisplayMode.auto,
+                        ),
+                      );
                     case 'mode_compat':
-                      _setDisplayMode(item.key, TfCommunityDisplayMode.compat);
+                      unawaited(
+                        compatService.setMode(
+                          item.key,
+                          TfCommunityDisplayMode.compat,
+                        ),
+                      );
                     case 'mode_site':
-                      _setDisplayMode(item.key, TfCommunityDisplayMode.site);
+                      unawaited(
+                        compatService.setMode(
+                          item.key,
+                          TfCommunityDisplayMode.site,
+                        ),
+                      );
                     case 'edit_or_refresh':
                       item.code == null
                           ? _run(() => _direct(item))

@@ -18,8 +18,12 @@ import 'server_file_picker_sheet.dart';
 import 'stickers/sticker_autocomplete.dart';
 import 'stickers/sticker_picker_enhanced.dart';
 import '../l10n/app_localizations.dart';
+import '../theme/layout_style_mapper.dart';
 import '../theme/tokens.dart';
+import '../models/app_state.dart';
+import '../models/layout_config.dart';
 import '../models/message_model.dart';
+import '../models/message_panel_config.dart';
 import '../models/settings_service.dart';
 import '../utils/file_type_detector.dart';
 import '../utils/message_text.dart';
@@ -56,6 +60,12 @@ class ChatInputBar extends StatefulWidget {
   /// 打开聊天时自动聚焦输入框（进入会话即可直接打字）。
   final bool autofocus;
 
+  /// 服务端布局下发的消息面板配置（用于工具栏过滤、发送按钮形态、输入栏样式）
+  final TfMessagePanelConfig? panelConfig;
+
+  /// 服务端布局样式表
+  final List<TfCardStyle> layoutStyles;
+
   const ChatInputBar({
     super.key,
     this.roomId = '',
@@ -70,6 +80,8 @@ class ChatInputBar extends StatefulWidget {
     this.onClearAction,
     this.enableClipboardUpload = true,
     this.autofocus = false,
+    this.panelConfig,
+    this.layoutStyles = const [],
   });
 
   @override
@@ -177,7 +189,14 @@ class _ChatInputBarState extends State<ChatInputBar> {
         controlOrMeta &&
         !keyboard.isShiftPressed &&
         !keyboard.isAltPressed) {
-      if (widget.enableClipboardUpload && widget.onFilePicked != null) {
+      final toolbar = widget.panelConfig?.composerToolbar;
+      final allowAttachment =
+          toolbar == null ||
+          toolbar.contains('file') ||
+          toolbar.contains('image');
+      if (widget.enableClipboardUpload &&
+          allowAttachment &&
+          widget.onFilePicked != null) {
         _handleClipboardPaste();
         return KeyEventResult.handled;
       }
@@ -282,217 +301,279 @@ class _ChatInputBarState extends State<ChatInputBar> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    final showSticker = FeatureFlags.instance.sticker;
+    final toolbar = widget.panelConfig?.composerToolbar;
+    final showEmoji =
+        FeatureFlags.instance.sticker &&
+        (toolbar == null || toolbar.contains('emoji'));
+    final hasAttachment =
+        toolbar == null || toolbar.contains('file') || toolbar.contains('image');
+    final showMention = toolbar == null || toolbar.contains('mention');
+    final effectiveMentionUsers = showMention
+        ? widget.mentionUsers
+        : const <MentionUser>[];
+
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+    final isMobilePlatform =
+        !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final requestedSendButton = widget.panelConfig?.sendButton ?? 'icon';
+    final effectiveSendButton =
+        (requestedSendButton == 'hidden' && (isNarrow || isMobilePlatform))
+        ? 'icon'
+        : requestedSendButton;
+
+    final composerStyleId = widget.panelConfig?.composerStyleId ?? '';
+    final hasComposerStyle =
+        composerStyleId.isNotEmpty &&
+        widget.layoutStyles.any((s) => s.id == composerStyleId);
+    final resolvedComposerStyle = hasComposerStyle
+        ? tfResolveCardStyle(
+            styles: widget.layoutStyles,
+            styleId: composerStyleId,
+            defaultRadius: TFRadius.capsule,
+            backgroundImageMode: AppState.instance.hasBackgroundImage,
+            reduceTransparency: MediaQuery.highContrastOf(context),
+            colorScheme: colorScheme,
+          )
+        : null;
+
+    final tabs = <Tab>[
+      if (hasAttachment) Tab(text: l10n.chatFunctionTabFiles),
+      if (showEmoji) Tab(text: l10n.chatFunctionTabEmoji),
+      Tab(text: l10n.chatFunctionTabSpecial),
+    ];
+    final tabViews = <Widget>[
+      if (hasAttachment) _buildFilesTab(colorScheme, l10n),
+      if (showEmoji) _buildEmojiTab(),
+      _buildSpecialMessagesTab(colorScheme, l10n),
+    ];
+
+    final innerContent = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildMessageActionPreview(context),
+          _UploadProgressStrip(roomId: widget.roomId),
+          // Main input row
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              // Expand/Collapse / leave voice mode button
+              IconButton(
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  child: _isVoiceMode
+                      ? const Icon(
+                          Symbols.keyboard_return,
+                          key: ValueKey('voice-leave'),
+                        )
+                      : Icon(
+                          _isExpanded ? Symbols.close : Symbols.add,
+                          key: ValueKey(_isExpanded),
+                        ),
+                ),
+                tooltip: _isVoiceMode
+                    ? l10n.voiceLeaveVoiceMode
+                    : _isExpanded
+                    ? l10n.chatInputCollapse
+                    : l10n.chatInputExpand,
+                onPressed: () {
+                  if (_isVoiceMode) {
+                    setState(() => _isVoiceMode = false);
+                    return;
+                  }
+                  setState(() {
+                    _isExpanded = !_isExpanded;
+                  });
+                },
+              ),
+              if (!_isVoiceMode && hasAttachment)
+                IconButton(
+                  icon: const Icon(Symbols.attach_file),
+                  tooltip: l10n.chatInputAttachment,
+                  onPressed: _showAttachmentSheet,
+                ),
+              Expanded(
+                child: _isVoiceMode
+                    ? VoiceRecordBar(
+                        onRecorded: widget.onVoiceRecorded!,
+                        enabled: !widget.actionIsForward,
+                      )
+                    : Stack(
+                        children: [
+                          MentionTextField(
+                            controller: widget.controller,
+                            focusNode: _inputFocusNode,
+                            mentionUsers: effectiveMentionUsers,
+                            layerLink: _inputLayerLink,
+                            maxLines: _maxInputLines(context),
+                            minLines: 1,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: TextInputAction.newline,
+                            textAlign: TextAlign.left,
+                            decoration: InputDecoration(
+                              hintText: l10n.chatInputPlaceholder,
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                            ),
+                          ),
+                          // 贴纸自动补全 稳定锚（）（）（）（:prefix+ ）
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: StickerInputHelper(
+                                controller: widget.controller,
+                                focusNode: _inputFocusNode,
+                                layerLink: _inputLayerLink,
+                                onStickerSelected: (_) {},
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+              if (!_isVoiceMode &&
+                  widget.onVoiceRecorded != null &&
+                  SettingsService.instance.getValue<bool>(
+                    'chatVoiceButtonInInputBar',
+                    true,
+                  ))
+                IconButton(
+                  icon: const Icon(Symbols.mic),
+                  tooltip: l10n.voiceHoldToRecord,
+                  onPressed: _enterVoiceMode,
+                ),
+              if (!_isVoiceMode && effectiveSendButton != 'hidden')
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: widget.controller,
+                  builder: (context, value, _) {
+                    final canSend =
+                        value.text.trim().isNotEmpty || widget.actionIsForward;
+                    final onPressed = canSend
+                        ? () {
+                            Haptics.light();
+                            widget.onSend();
+                          }
+                        : null;
+                    if (effectiveSendButton == 'text') {
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 2),
+                        child: FilledButton.tonal(
+                          onPressed: onPressed,
+                          style: FilledButton.styleFrom(
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: Text(l10n.chatSendAction),
+                        ),
+                      );
+                    }
+                    return IconButton(
+                      icon: const Icon(Icons.send),
+                      color: canSend
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant.withValues(
+                              alpha: 0.38,
+                            ),
+                      tooltip: canSend ? l10n.chatSendAction : null,
+                      onPressed: onPressed,
+                    );
+                  },
+                ),
+            ],
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+            child: _isExpanded
+                ? DefaultTabController(
+                    length: tabs.length,
+                    child: Container(
+                      height: 300,
+                      margin: const EdgeInsets.only(top: 8, bottom: 3),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          width: 1,
+                          color: colorScheme.outline.withValues(alpha: 0.3),
+                        ),
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(24),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: TabBar(
+                              tabs: tabs,
+                              labelStyle: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              unselectedLabelStyle: const TextStyle(
+                                fontSize: 13,
+                              ),
+                              indicatorSize: TabBarIndicatorSize.label,
+                              labelColor: colorScheme.primary,
+                              unselectedLabelColor:
+                                  colorScheme.onSurfaceVariant,
+                              indicatorPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              dividerColor: Colors.transparent,
+                              tabAlignment: TabAlignment.center,
+                              splashFactory: NoSplash.splashFactory,
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          Expanded(child: TabBarView(children: tabViews)),
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+
+    final radius = resolvedComposerStyle?.radius != null
+        ? BorderRadius.circular(resolvedComposerStyle!.radius!)
+        : TFRadius.capsuleRadius;
 
     return Container(
       margin: const EdgeInsets.all(TFSpace.lg),
       decoration: BoxDecoration(
-        borderRadius: TFRadius.capsuleRadius,
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.1),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        borderRadius: radius,
+        boxShadow: resolvedComposerStyle != null &&
+                resolvedComposerStyle.shadows.isNotEmpty
+            ? resolvedComposerStyle.shadows
+            : [
+                BoxShadow(
+                  color: colorScheme.shadow.withValues(alpha: 0.1),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
       ),
-      child: TFGlassSurface(
-        borderRadius: TFRadius.capsuleRadius,
-        blurSigma: 20,
-        tintAlpha: 0.78,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildMessageActionPreview(context),
-              _UploadProgressStrip(roomId: widget.roomId),
-              // Main input row
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  // Expand/Collapse / leave voice mode button
-                  IconButton(
-                    icon: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: _isVoiceMode
-                          ? const Icon(
-                              Symbols.keyboard_return,
-                              key: ValueKey('voice-leave'),
-                            )
-                          : Icon(
-                              _isExpanded ? Symbols.close : Symbols.add,
-                              key: ValueKey(_isExpanded),
-                            ),
-                    ),
-                    tooltip: _isVoiceMode
-                        ? l10n.voiceLeaveVoiceMode
-                        : _isExpanded
-                        ? l10n.chatInputCollapse
-                        : l10n.chatInputExpand,
-                    onPressed: () {
-                      if (_isVoiceMode) {
-                        setState(() => _isVoiceMode = false);
-                        return;
-                      }
-                      setState(() {
-                        _isExpanded = !_isExpanded;
-                      });
-                    },
-                  ),
-                  if (!_isVoiceMode)
-                    IconButton(
-                      icon: const Icon(Symbols.attach_file),
-                      tooltip: l10n.chatInputAttachment,
-                      onPressed: _showAttachmentSheet,
-                    ),
-                  Expanded(
-                    child: _isVoiceMode
-                        ? VoiceRecordBar(
-                            onRecorded: widget.onVoiceRecorded!,
-                            enabled: !widget.actionIsForward,
-                          )
-                        : Stack(
-                            children: [
-                              MentionTextField(
-                                controller: widget.controller,
-                                focusNode: _inputFocusNode,
-                                mentionUsers: widget.mentionUsers,
-                                layerLink: _inputLayerLink,
-                                maxLines: _maxInputLines(context),
-                                minLines: 1,
-                                keyboardType: TextInputType.multiline,
-                                textInputAction: TextInputAction.newline,
-                                textAlign: TextAlign.left,
-                                decoration: InputDecoration(
-                                  hintText: l10n.chatInputPlaceholder,
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                ),
-                              ),
-                              // 贴纸自动补全 稳定锚（）（）（）（:prefix+ ）
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: StickerInputHelper(
-                                    controller: widget.controller,
-                                    focusNode: _inputFocusNode,
-                                    layerLink: _inputLayerLink,
-                                    onStickerSelected: (_) {},
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                  if (!_isVoiceMode &&
-                      widget.onVoiceRecorded != null &&
-                      SettingsService.instance.getValue<bool>(
-                        'chatVoiceButtonInInputBar',
-                        true,
-                      ))
-                    IconButton(
-                      icon: const Icon(Symbols.mic),
-                      tooltip: l10n.voiceHoldToRecord,
-                      onPressed: _enterVoiceMode,
-                    ),
-                  if (!_isVoiceMode)
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: widget.controller,
-                      builder: (context, value, _) {
-                        final canSend =
-                            value.text.trim().isNotEmpty ||
-                            widget.actionIsForward;
-                        return IconButton(
-                          icon: const Icon(Icons.send),
-                          color: canSend
-                              ? colorScheme.primary
-                              : colorScheme.onSurfaceVariant.withValues(
-                                  alpha: 0.38,
-                                ),
-                          tooltip: canSend ? l10n.chatSendAction : null,
-                          onPressed: canSend
-                              ? () {
-                                  Haptics.light();
-                                  widget.onSend();
-                                }
-                              : null,
-                        );
-                      },
-                    ),
-                ],
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeInOut,
-                child: _isExpanded
-                    ? DefaultTabController(
-                        length: showSticker ? 3 : 2,
-                        child: Container(
-                          height: 300,
-                          margin: const EdgeInsets.only(top: 8, bottom: 3),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              width: 1,
-                              color: colorScheme.outline.withValues(alpha: 0.3),
-                            ),
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(24),
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: TabBar(
-                                  tabs: [
-                                    Tab(text: l10n.chatFunctionTabFiles),
-                                    if (showSticker)
-                                      Tab(text: l10n.chatFunctionTabEmoji),
-                                    Tab(text: l10n.chatFunctionTabSpecial),
-                                  ],
-                                  labelStyle: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  unselectedLabelStyle: const TextStyle(
-                                    fontSize: 13,
-                                  ),
-                                  indicatorSize: TabBarIndicatorSize.label,
-                                  labelColor: colorScheme.primary,
-                                  unselectedLabelColor:
-                                      colorScheme.onSurfaceVariant,
-                                  indicatorPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  dividerColor: Colors.transparent,
-                                  tabAlignment: TabAlignment.center,
-                                  splashFactory: NoSplash.splashFactory,
-                                ),
-                              ),
-                              const Divider(height: 1),
-                              Expanded(
-                                child: TabBarView(
-                                  children: [
-                                    _buildFilesTab(colorScheme, l10n),
-                                    if (showSticker) _buildEmojiTab(),
-                                    _buildSpecialMessagesTab(colorScheme, l10n),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
-          ),
-        ),
-      ),
+      child: resolvedComposerStyle != null
+          ? TfLayoutSurface(
+              style: resolvedComposerStyle,
+              child: innerContent,
+            )
+          : TFGlassSurface(
+              borderRadius: TFRadius.capsuleRadius,
+              blurSigma: 20,
+              tintAlpha: 0.78,
+              child: innerContent,
+            ),
     );
   }
 
@@ -747,6 +828,9 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
   Future<void> _showAttachmentSheet() async {
     final l10n = AppLocalizations.of(context)!;
+    final toolbar = widget.panelConfig?.composerToolbar;
+    final allowImage = toolbar == null || toolbar.contains('image');
+    final allowFile = toolbar == null || toolbar.contains('file');
     final selected = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -754,26 +838,29 @@ class _ChatInputBarState extends State<ChatInputBar> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Symbols.image),
-              title: Text(l10n.mediaPickImage),
-              onTap: () => Navigator.pop(sheetContext, 'image'),
-            ),
-            ListTile(
-              leading: const Icon(Symbols.videocam),
-              title: Text(l10n.mediaPickVideo),
-              onTap: () => Navigator.pop(sheetContext, 'video'),
-            ),
-            ListTile(
-              leading: const Icon(Symbols.audiotrack),
-              title: Text(l10n.mediaPickAudio),
-              onTap: () => Navigator.pop(sheetContext, 'audio'),
-            ),
-            ListTile(
-              leading: const Icon(Symbols.file_upload),
-              title: Text(l10n.chatInputUploadFile),
-              onTap: () => Navigator.pop(sheetContext, 'file'),
-            ),
+            if (allowImage)
+              ListTile(
+                leading: const Icon(Symbols.image),
+                title: Text(l10n.mediaPickImage),
+                onTap: () => Navigator.pop(sheetContext, 'image'),
+              ),
+            if (allowFile) ...[
+              ListTile(
+                leading: const Icon(Symbols.videocam),
+                title: Text(l10n.mediaPickVideo),
+                onTap: () => Navigator.pop(sheetContext, 'video'),
+              ),
+              ListTile(
+                leading: const Icon(Symbols.audiotrack),
+                title: Text(l10n.mediaPickAudio),
+                onTap: () => Navigator.pop(sheetContext, 'audio'),
+              ),
+              ListTile(
+                leading: const Icon(Symbols.file_upload),
+                title: Text(l10n.chatInputUploadFile),
+                onTap: () => Navigator.pop(sheetContext, 'file'),
+              ),
+            ],
           ],
         ),
       ),

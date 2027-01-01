@@ -7,6 +7,7 @@ import '../models/layout_config.dart';
 import '../models/server_info.dart';
 import '../utils/talker.dart';
 import 'api/tf_api_client.dart';
+import 'auth_state.dart';
 import 'community_service.dart';
 
 typedef TfLayoutFetcher = Future<TfClientLayoutResponse> Function(String? etag);
@@ -35,6 +36,9 @@ class LayoutConfigService extends ChangeNotifier {
   String _cacheKey;
 
   TfLayoutConfig _config = TfLayoutConfig.builtIn;
+  TfLayoutConfig? _draftConfig;
+  bool _draftPreviewEnabled = false;
+  int _draftGeneration = 0;
   int _version = 0;
   String? _etag;
   bool _initialized = false;
@@ -59,7 +63,11 @@ class LayoutConfigService extends ChangeNotifier {
     return jsonEncode([server.address, server.apiPort, server.useHttps]);
   }
 
-  TfLayoutConfig get config => _config;
+  TfLayoutConfig get config =>
+      (_draftPreviewEnabled && _draftConfig != null) ? _draftConfig! : _config;
+  TfLayoutConfig get publishedConfig => _config;
+  TfLayoutConfig? get draftConfig => _draftConfig;
+  bool get draftPreviewEnabled => _draftPreviewEnabled;
   int get version => _version;
   String? get etag => _etag;
   bool get initialized => _initialized;
@@ -67,7 +75,46 @@ class LayoutConfigService extends ChangeNotifier {
   /// 是否已应用过服务端布局（含缓存）。
   bool get hasRemoteLayout => _version > 0;
 
-  bool get schemaCompatible => _config.isSchemaCompatible;
+  bool get schemaCompatible => config.isSchemaCompatible;
+
+  /// 开启服务端布局草稿预览（仅 root 可调用默认 loader）。
+  /// 返回 true 表示已成功加载草稿并开启预览，否则返回 false 且不抛异常。
+  Future<bool> enableDraftPreview({
+    Future<Map<String, dynamic>?> Function()? loader,
+  }) async {
+    final generation = ++_draftGeneration;
+    try {
+      final Map<String, dynamic>? raw;
+      if (loader != null) {
+        raw = await loader();
+      } else {
+        final auth = AuthState.instance;
+        final uid = auth.uid;
+        if (auth.currentUser?.isRoot != true || uid == null) {
+          return false;
+        }
+        raw = await TfApiClient.instance.fetchLayoutDraft(uid, auth.password);
+      }
+      if (generation != _draftGeneration) return false;
+      if (raw == null || raw.isEmpty) return false;
+      _draftConfig = TfLayoutConfig.fromJson(raw);
+      _draftPreviewEnabled = true;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      talker.warning('LayoutConfigService enableDraftPreview failed', e);
+      return false;
+    }
+  }
+
+  /// 关闭草稿预览并清空内存中的草稿配置。
+  void disableDraftPreview() {
+    _draftGeneration++;
+    if (!_draftPreviewEnabled && _draftConfig == null) return;
+    _draftPreviewEnabled = false;
+    _draftConfig = null;
+    notifyListeners();
+  }
 
   /// 启动时调用：从本地缓存恢复布局。任何损坏都静默回落内置布局。
   Future<void> init({String? prefix}) async {
@@ -130,7 +177,14 @@ class LayoutConfigService extends ChangeNotifier {
   /// login or after logout) without wiping the persisted per-community cache.
   void clearToBuiltIn() {
     _refreshGeneration++;
-    if (_config == TfLayoutConfig.builtIn && _version == 0 && _etag == null) {
+    _draftGeneration++;
+    final hadDraft = _draftPreviewEnabled || _draftConfig != null;
+    _draftPreviewEnabled = false;
+    _draftConfig = null;
+    if (!hadDraft &&
+        _config == TfLayoutConfig.builtIn &&
+        _version == 0 &&
+        _etag == null) {
       return;
     }
     _config = TfLayoutConfig.builtIn;
@@ -143,6 +197,9 @@ class LayoutConfigService extends ChangeNotifier {
   /// 清理缓存并立刻向新服务器拉取；旧服务器的在途响应会被丢弃。
   Future<void> switchServer() async {
     final generation = ++_refreshGeneration;
+    _draftGeneration++;
+    _draftPreviewEnabled = false;
+    _draftConfig = null;
     _serverKey = null;
     _config = TfLayoutConfig.builtIn;
     _version = 0;

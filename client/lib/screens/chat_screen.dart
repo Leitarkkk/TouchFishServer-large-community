@@ -6,14 +6,19 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/app_localizations.dart';
 import '../models/chat_model.dart';
+import '../models/layout_config.dart';
 import '../services/api/tf_api_client.dart';
 import '../services/chat_data_service.dart';
 import '../services/chat_ws_service.dart';
 import '../services/feature_flags.dart';
 import '../services/auth_state.dart';
+import '../services/layout_compat_service.dart';
+import '../services/layout_config_service.dart';
 import '../widgets/chat_list_widget.dart';
 import '../widgets/chat/chat_list_header.dart';
 import '../widgets/contact_list_widget.dart';
+import '../widgets/layout/slot_renderer.dart';
+import '../widgets/layout/tf_shell_app_bar.dart';
 import '../widgets/text_entry_dialog.dart';
 import '../widgets/optimized_image.dart';
 import '../widgets/ui/refreshable.dart';
@@ -238,6 +243,7 @@ class ChatListScreen extends StatefulWidget {
   final VoidCallback? onToggleCollapse;
   final Function(double)? onDragUpdate;
   final VoidCallback? onDragEnd;
+  final TfLayoutConfig? layoutConfigOverride;
 
   const ChatListScreen({
     super.key,
@@ -247,6 +253,7 @@ class ChatListScreen extends StatefulWidget {
     this.onToggleCollapse,
     this.onDragUpdate,
     this.onDragEnd,
+    this.layoutConfigOverride,
   });
 
   @override
@@ -288,9 +295,27 @@ class _ChatListScreenState extends State<ChatListScreen>
     });
     _chatData.addListener(_onDataChanged);
     _notificationService.addListener(_onDataChanged);
+    if (widget.layoutConfigOverride == null) {
+      LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
+    }
     _wasLoggedIn = AuthState.instance.isLoggedIn;
     AuthState.instance.sessionListenable.addListener(_onAuthChanged);
     _initRealData();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.layoutConfigOverride == null &&
+        widget.layoutConfigOverride != null) {
+      LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
+    } else if (oldWidget.layoutConfigOverride != null &&
+        widget.layoutConfigOverride == null) {
+      LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
+    }
   }
 
   @override
@@ -298,8 +323,14 @@ class _ChatListScreenState extends State<ChatListScreen>
     _tabController.dispose();
     _chatData.removeListener(_onDataChanged);
     _notificationService.removeListener(_onDataChanged);
+    LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
     AuthState.instance.sessionListenable.removeListener(_onAuthChanged);
     super.dispose();
+  }
+
+  void _onLayoutConfigChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onDataChanged() {
@@ -356,6 +387,54 @@ class _ChatListScreenState extends State<ChatListScreen>
     ]);
   }
 
+  ({String variant, Widget? headerSliver}) _resolveChatListLayout(
+    BuildContext context,
+  ) {
+    final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
+    final config =
+        widget.layoutConfigOverride ??
+        LayoutCompatService.instance.resolveEffectiveConfig(
+          LayoutConfigService.instance.config,
+        );
+    final chatLayout = config.hasPageConfig('chat', size)
+        ? config.pageLayout('chat', size)
+        : null;
+
+    var variant = 'comfortable';
+    final listBlocks = chatLayout?.slots['list']?.blocks;
+    if (listBlocks != null) {
+      for (final block in listBlocks) {
+        if (block.type == 'conversation_list') {
+          variant = block.variant.isEmpty ? 'comfortable' : block.variant;
+          break;
+        }
+      }
+    }
+
+    Widget? headerSliver;
+    final headerSlot = chatLayout?.slots['list_header'];
+    if (headerSlot != null && headerSlot.blocks.isNotEmpty) {
+      headerSliver = SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            TFSpace.sm,
+            TFSpace.sm,
+            TFSpace.sm,
+            0,
+          ),
+          child: TfSlotRenderer(
+            slot: headerSlot,
+            page: 'chat',
+            size: size,
+            config: config,
+          ),
+        ),
+      );
+    }
+
+    return (variant: variant, headerSliver: headerSliver);
+  }
+
   @override
   Widget build(BuildContext context) {
     final content = widget.isAside
@@ -366,6 +445,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   Widget _buildAsideView(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final listLayout = _resolveChatListLayout(context);
 
     if (widget.isCollapsed) {
       return Card(
@@ -473,7 +553,10 @@ class _ChatListScreenState extends State<ChatListScreen>
                     children: [
                       PullToRefresh.list(
                         onRefresh: _refreshData,
-                        child: const ChatListWidget(),
+                        child: ChatListWidget(
+                          variant: listLayout.variant,
+                          headerSliver: listLayout.headerSliver,
+                        ),
                       ),
                       PullToRefresh.list(
                         onRefresh: _refreshData,
@@ -627,13 +710,17 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   Widget _buildFullScreenView(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final hasShellAppBar = TfShellChromeScope.hasShellAppBarOf(context);
+    final listLayout = _resolveChatListLayout(context);
 
     final scaffold = Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        titleSpacing: TFSpace.sm,
-        title: ChatListHeader(controller: _tabController),
-      ),
+      appBar: hasShellAppBar
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              titleSpacing: TFSpace.sm,
+              title: ChatListHeader(controller: _tabController),
+            ),
       floatingActionButton:
           (FeatureFlags.instance.friendRequest ||
               FeatureFlags.instance.groupCreate)
@@ -645,6 +732,16 @@ class _ChatListScreenState extends State<ChatListScreen>
           : null,
       body: Column(
         children: [
+          if (hasShellAppBar) ...[
+            SizedBox(
+              height: TFSpace.giant,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: TFSpace.sm),
+                child: ChatListHeader(controller: _tabController),
+              ),
+            ),
+            const Divider(height: 1),
+          ],
           if (_chatData.isLoading) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: TabBarView(
@@ -652,7 +749,10 @@ class _ChatListScreenState extends State<ChatListScreen>
               children: [
                 PullToRefresh.list(
                   onRefresh: _refreshData,
-                  child: const ChatListWidget(),
+                  child: ChatListWidget(
+                    variant: listLayout.variant,
+                    headerSliver: listLayout.headerSliver,
+                  ),
                 ),
                 PullToRefresh.list(
                   onRefresh: _refreshData,

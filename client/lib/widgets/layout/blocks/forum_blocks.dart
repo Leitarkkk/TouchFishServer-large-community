@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../models/app_state.dart';
 import '../../../models/forum_model.dart';
 import '../../../models/layout_config.dart';
 import '../../../routes/app_routes.dart';
@@ -215,6 +216,8 @@ class _ForumBoardDirectoryBlockState extends State<ForumBoardDirectoryBlock> {
 
   Widget _buildRow(BuildContext context, List<Forum> forums) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hasBackground = AppState.instance.hasBackgroundImage;
     return SizedBox(
       height: 96,
       child: ListView.separated(
@@ -224,32 +227,55 @@ class _ForumBoardDirectoryBlockState extends State<ForumBoardDirectoryBlock> {
         separatorBuilder: (_, _) => const SizedBox(width: TFSpace.xs),
         itemBuilder: (context, index) {
           final forum = forums[index];
+          final content = Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: TFSpace.xs,
+              horizontal: hasBackground ? TFSpace.xs : 0,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ProfilePictureWidget(
+                  avatarUrl: forum.avatarUrl,
+                  radius: 20,
+                  fallbackIcon: Icons.forum,
+                ),
+                const SizedBox(height: TFSpace.xs),
+                Text(
+                  forum.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: hasBackground
+                      ? theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurface,
+                        )
+                      : theme.textTheme.labelSmall,
+                ),
+              ],
+            ),
+          );
+          final tile = InkWell(
+            borderRadius: TFRadius.smRadius,
+            onTap: () => _openForum(context, forum),
+            child: content,
+          );
+          if (!hasBackground) {
+            return SizedBox(width: 72, child: tile);
+          }
           return SizedBox(
             width: 72,
-            child: InkWell(
-              borderRadius: TFRadius.smRadius,
-              onTap: () => _openForum(context, forum),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: TFSpace.xs),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ProfilePictureWidget(
-                      avatarUrl: forum.avatarUrl,
-                      radius: 20,
-                      fallbackIcon: Icons.forum,
-                    ),
-                    const SizedBox(height: TFSpace.xs),
-                    Text(
-                      forum.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall,
-                    ),
-                  ],
+            child: Material(
+              color: scheme.surface.withValues(alpha: 0.72),
+              shape: RoundedRectangleBorder(
+                borderRadius: TFRadius.smRadius,
+                side: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.45),
                 ),
               ),
+              clipBehavior: Clip.antiAlias,
+              child: tile,
             ),
           );
         },

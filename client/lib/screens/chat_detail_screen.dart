@@ -10,7 +10,9 @@ import 'package:path/path.dart' as path;
 import 'package:file_picker/file_picker.dart';
 import 'package:mime/mime.dart' show lookupMimeType;
 import '../models/chat_model.dart';
+import '../models/layout_config.dart';
 import '../models/message_model.dart';
+import '../models/message_panel_config.dart';
 import '../models/notification_model.dart';
 import '../models/settings_service.dart';
 import '../models/user_profile.dart';
@@ -33,6 +35,8 @@ import '../services/chat_ws_service.dart';
 import '../services/app_foreground_service.dart';
 import '../services/chat_data_service.dart';
 import '../services/feature_flags.dart';
+import '../services/layout_compat_service.dart';
+import '../services/layout_config_service.dart';
 import '../services/call_service.dart';
 import '../services/draft_service.dart';
 import '../services/local_message_store.dart';
@@ -49,6 +53,9 @@ import 'group_essence_screen.dart';
 import '../widgets/pinned_messages_sheet.dart';
 import '../widgets/ui/loading_indicator.dart';
 import '../widgets/ui/glass_surface.dart';
+import '../widgets/layout/block_registry.dart';
+import '../widgets/layout/blocks/chat_detail_blocks.dart';
+import '../widgets/layout/slot_renderer.dart';
 import '../widgets/room_selection_mode.dart';
 import '../widgets/optimized_image.dart';
 import '../widgets/account/online_avatar_badge.dart';
@@ -67,6 +74,8 @@ class ChatDetailScreen extends ConsumerStatefulWidget {
   final int? initialMessageMid;
   final String? initialMessageId;
   final String? initialMessageClientMid;
+  final TfLayoutConfig? layoutConfigOverride;
+  final TfMessagePanelConfig? messagePanelOverride;
 
   const ChatDetailScreen({
     super.key,
@@ -74,6 +83,8 @@ class ChatDetailScreen extends ConsumerStatefulWidget {
     this.initialMessageMid,
     this.initialMessageId,
     this.initialMessageClientMid,
+    this.layoutConfigOverride,
+    this.messagePanelOverride,
   });
 
   @override
@@ -113,6 +124,9 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
   StreamSubscription? _ackErrorSub;
   String _groupEnterHint = '';
   bool _showGroupEnterHint = true;
+  int? _groupMemberCount;
+  String? _groupDescription;
+  bool _layoutListenerAttached = false;
 
   /// 跟随底部
   late final ChatScrollFollower _follower = ChatScrollFollower(
@@ -261,6 +275,8 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
   @override
   void initState() {
     super.initState();
+    registerChatDetailLayoutBlocks();
+    _syncLayoutListener();
     _attachScrollListener();
     _messageController.addListener(_scheduleDraftSave);
     _typingCleanupTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -288,9 +304,29 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     }
   }
 
+  void _syncLayoutListener() {
+    final shouldListen = widget.layoutConfigOverride == null;
+    if (shouldListen && !_layoutListenerAttached) {
+      LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
+      _layoutListenerAttached = true;
+    } else if (!shouldListen && _layoutListenerAttached) {
+      LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
+      _layoutListenerAttached = false;
+    }
+  }
+
+  void _onLayoutConfigChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void didUpdateWidget(covariant ChatDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.layoutConfigOverride != widget.layoutConfigOverride) {
+      _syncLayoutListener();
+    }
     if (oldWidget.roomId != widget.roomId) {
       _draftTimer?.cancel();
       unawaited(_saveDraftForRoom(oldWidget.roomId));
@@ -342,6 +378,8 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     _hasMoreMessages = true;
     _groupEnterHint = '';
     _showGroupEnterHint = true;
+    _groupMemberCount = null;
+    _groupDescription = null;
     _follower.reset();
     _showBackToBottom = false;
     _canModerateGroup = false;
@@ -440,6 +478,11 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
       MessageSyncService.instance.activeRoomId = null;
     }
     _detachRealtimeListeners();
+    if (_layoutListenerAttached) {
+      LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+      LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
+      _layoutListenerAttached = false;
+    }
     if (_authListenerAttached) {
       AuthState.instance.removeListener(_onAuthSessionChanged);
       _authListenerAttached = false;
@@ -1213,6 +1256,14 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     final settings = result?['settings'] as Map<String, dynamic>?;
     final enterHint = settings?['enter_hint'] as String? ?? '';
     final normalizedEnterHint = enterHint.trim();
+    final rawDesc =
+        settings?['description'] ??
+        settings?['introduction'] ??
+        result?['description'];
+    final normalizedDesc = rawDesc is String && rawDesc.trim().isNotEmpty
+        ? rawDesc.trim()
+        : null;
+    final memberCount = members.length;
     final showEnterHint =
         normalizedEnterHint.isNotEmpty &&
         !await DraftService.instance.isAcknowledged(
@@ -1263,6 +1314,8 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
         ..addAll(mentionUsers);
       _groupEnterHint = normalizedEnterHint;
       _showGroupEnterHint = showEnterHint;
+      _groupMemberCount = memberCount;
+      _groupDescription = normalizedDesc;
       _canModerateGroup = currentRole == 'owner' || currentRole == 'admin';
     });
     unawaited(_fetchPinnedMessages());
@@ -3240,6 +3293,442 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     );
   }
 
+  PreferredSizeWidget _buildRoomAppBar({
+    required BuildContext context,
+    required ChatRoom room,
+    required AppLocalizations l10n,
+    required ColorScheme colorScheme,
+    required bool isWide,
+    required bool translucentBar,
+    required bool isSelectionMode,
+    required Set<String> selectedMessageIds,
+  }) {
+    final essenceButton = IconButton(
+      icon: const Icon(Icons.auto_awesome),
+      onPressed: _openEssenceScreen,
+    );
+    final callButton = room.type == ChatType.direct
+        ? IconButton(
+            icon: const Icon(Icons.videocam_outlined),
+            tooltip: l10n.callStartVideo,
+            onPressed: _startVideoCall,
+          )
+        : null;
+    final settingButton = IconButton(
+      icon: const Icon(Icons.more_vert),
+      onPressed: () async {
+        final result = await Navigator.push<ChatMessage>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ChatRoomSettingsScreen(chatRoom: room),
+          ),
+        );
+        if (result != null && mounted) {
+          unawaited(_jumpToMessage(result));
+        }
+        if (mounted && room.type == ChatType.group) {
+          unawaited(_loadMentionUsers());
+          unawaited(_fetchEssenceMessages());
+        }
+      },
+    );
+    final actiontmp = <IconButton>[
+      ?callButton,
+      if (room.type == ChatType.group && _essenceEnabled) essenceButton,
+      settingButton,
+    ];
+
+    return AppBar(
+      leading: isSelectionMode
+          ? IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: l10n.selectionExit,
+              onPressed: _exitSelection,
+            )
+          : isWide
+          ? IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              onPressed: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go(AppRoutes.chat);
+                }
+              },
+            )
+          : IconButton(
+              icon: const Icon(Icons.arrow_back),
+              onPressed: () => context.go(AppRoutes.chat),
+            ),
+      automaticallyImplyLeading: false,
+      backgroundColor: translucentBar
+          ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.7)
+          : colorScheme.surfaceContainerHighest,
+      surfaceTintColor: Colors.transparent,
+      title: isSelectionMode
+          ? Text(
+              selectedMessageIds.isEmpty
+                  ? l10n.selectionSelectMessages
+                  : l10n.selectionCount(selectedMessageIds.length),
+            )
+          : Row(
+              children: [
+                InkWell(
+                  onTap: room.type == ChatType.group ? _openGroupProfile : null,
+                  customBorder: const CircleBorder(),
+                  child: _buildAvatar(colorScheme),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        room.name,
+                        style: const TextStyle(fontSize: 16),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (room.type == ChatType.group)
+                        Text(
+                          l10n.chatDetailGroupChat,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+      actions: isSelectionMode ? const [SizedBox.shrink()] : actiontmp,
+    );
+  }
+
+  Widget _buildMessagePanelColumn({
+    required BuildContext context,
+    required ChatRoom room,
+    required ScrollController scrollController,
+    required bool isSelectionMode,
+    required Set<String> selectedMessageIds,
+    required ChatMessage? replyingTo,
+    required ChatMessage? forwardingTo,
+    required ImageGalleryState gallery,
+    required ColorScheme colorScheme,
+    required AppLocalizations l10n,
+    required TfMessagePanelConfig? panelConfig,
+    required List<TfCardStyle> layoutStyles,
+  }) {
+    return Column(
+      children: [
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: _onScrollMetricsChanged,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onUserScroll,
+                    // 已读回执不改变消息列表
+                    child: ValueListenableBuilder<int>(
+                      valueListenable:
+                          ChatDataService.instance.readReceiptRevision,
+                      builder: (context, _, _) => Consumer(
+                        builder: (context, messageRef, _) {
+                          final messages = messageRef.watch(
+                            roomMessagesProvider(_contactUid),
+                          );
+                          return ValueListenableBuilder<Set<String>>(
+                            valueListenable: _entranceKeys,
+                            builder: (context, entranceKeys, _) {
+                              return ValueListenableBuilder<int>(
+                                valueListenable: _activityRevision,
+                                builder: (context, _, _) {
+                                  // 对方上传中的占位消息
+                                  final displayMessages =
+                                      ChatMessage.dedupeByMid(
+                                        _uploadingStatuses.isEmpty
+                                            ? messages
+                                            : [
+                                                ...messages,
+                                                ..._buildUploadPlaceholderMessages(),
+                                              ],
+                                      );
+                                  return MessageListView(
+                                    messages: displayMessages,
+                                    entranceKeys: entranceKeys,
+                                    scrollController: scrollController,
+                                    listController: _messageListController,
+                                    galleryItems: gallery.items,
+                                    imageIndexById: gallery.indexById,
+                                    essenceMids: _essenceMids,
+                                    pinnedMessages: _pinnedMessages,
+                                    essenceEnabled: _essenceEnabled,
+                                    currentRoom: room,
+                                    canModerateGroup: _canModerateGroup,
+                                    onRefresh: _onRefresh,
+                                    onReply: _startReply,
+                                    onForward: _startForward,
+                                    onRecall: _recallMessage,
+                                    onDelete: _deleteLocalMessage,
+                                    onRetry: _resendMessage,
+                                    onQuoteTap: _scrollToQuotedMessage,
+                                    onPinToggle: _togglePin,
+                                    onEssenceToggle: _toggleEssence,
+                                    canRecall: _canRecall,
+                                    canDeleteLocally: _canDeleteLocally,
+                                    noMessagesText: l10n.chatDetailNoMessages,
+                                    colorScheme: colorScheme,
+                                    isLoading: _isLoadingMessages,
+                                    errorText: _messagesError,
+                                    highlightedMid: _flashMid,
+                                    isSelectionMode: isSelectionMode,
+                                    selectedMessageKeys: selectedMessageIds,
+                                    onEnterSelectionMode: _enterSelection,
+                                    onToggleSelection: _toggleSelection,
+                                    readReceiptEnabled:
+                                        FeatureFlags.instance.readReceipt,
+                                    peerReadSeq: room.type == ChatType.group
+                                        ? null
+                                        : ChatDataService.instance.peerReadSeq(
+                                            _contactUid,
+                                          ),
+                                    groupReadCounts: room.type == ChatType.group
+                                        ? ChatDataService
+                                              .instance
+                                              .groupReadCounts
+                                        : const {},
+                                    panelConfig: panelConfig,
+                                    layoutStyles: layoutStyles,
+                                  );
+                                },
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 12,
+                bottom: 8,
+                child: AnimatedScale(
+                  scale: _showBackToBottom ? 1 : 0.8,
+                  duration: TFMotion.respecting(context, TFMotion.base),
+                  child: AnimatedOpacity(
+                    opacity: _showBackToBottom ? 1 : 0,
+                    duration: TFMotion.respecting(context, TFMotion.base),
+                    child: IgnorePointer(
+                      ignoring: !_showBackToBottom,
+                      child: FloatingActionButton.small(
+                        heroTag: 'chat-back-to-bottom',
+                        tooltip: l10n.chatBackToBottom,
+                        onPressed: _scrollToBottom,
+                        child: const Icon(Icons.arrow_downward),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        AnimatedSwitcher(
+          duration: TFMotion.respecting(context, TFMotion.fast),
+          switchInCurve: TFMotion.standard,
+          switchOutCurve: TFMotion.standard,
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            return SlideTransition(
+              position:
+                  Tween<Offset>(
+                    begin: const Offset(0, -0.3),
+                    end: Offset.zero,
+                  ).animate(
+                    CurvedAnimation(parent: animation, curve: TFMotion.standard),
+                  ),
+              child: SizeTransition(
+                sizeFactor: animation,
+                axisAlignment: -1.0,
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+            );
+          },
+          child: ValueListenableBuilder<int>(
+            valueListenable: _activityRevision,
+            builder: (context, _, _) {
+              final typingStatuses = _typingStatuses;
+              return typingStatuses.isNotEmpty
+                  ? TypingIndicator(
+                      key: ValueKey(
+                        typingStatuses.map((s) => s.compositeKey).toList(),
+                      ),
+                      typingStatuses: typingStatuses,
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('typing-indicator-none'),
+                    );
+            },
+          ),
+        ),
+        RoomSelectionMode(
+          visible: isSelectionMode,
+          selectedCount: selectedMessageIds.length,
+          onClose: _exitSelection,
+          onCopy: _copySelectedMessages,
+          onRedirect: _mergeForwardSelected,
+          onRedirectToCurrentChat: _redirectToCurrentChat,
+        ),
+        if (!isSelectionMode) ...[
+          // WS 断开时明确提示
+          const WsConnectionStrip(),
+          FailedMessagesBar(
+            count: _failedMessages.length,
+            onRetryAll: _retryAllFailed,
+          ),
+          ChatInputBar(
+            roomId: _contactUid,
+            controller: _messageController,
+            autofocus: !_hasInitialMessageTarget,
+            onSend: _sendMessage,
+            onFilePicked: _sendMediaMessage,
+            onServerFilePicked: _sendServerFile,
+            onVoiceRecorded: _sendVoiceMessage,
+            mentionUsers: _mentionUsers,
+            actionMessage: replyingTo ?? forwardingTo,
+            actionIsForward: forwardingTo != null,
+            onClearAction: _clearReplyAction,
+            panelConfig: panelConfig,
+            layoutStyles: layoutStyles,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMainSlotArea({
+    required BuildContext context,
+    required TfSlotLayout? mainSlot,
+    required TfLayoutConfig layoutConfig,
+    required TfLayoutSize layoutSize,
+    required Widget fallbackPanel,
+  }) {
+    final statusStrip = ChatDetailBanners(
+      syncIndicator: ListenableBuilder(
+        listenable: MessageSyncService.instance,
+        builder: (context, _) =>
+            SyncIndicator(isSyncing: _isRoomSyncing, hint: _syncHint),
+      ),
+      progress: (_isLoadingMessages || _isLoadingOlder)
+          ? LinearProgressIndicator(
+              minHeight: 2,
+              color: Theme.of(context).colorScheme.primary,
+              backgroundColor: Colors.transparent,
+            )
+          : null,
+    );
+
+    if (mainSlot == null || mainSlot.blocks.isEmpty) {
+      return Column(
+        children: [
+          statusStrip,
+          Expanded(child: fallbackPanel),
+        ],
+      );
+    }
+
+    final blockContext = TfLayoutBlockContext(
+      page: 'chat_detail',
+      size: layoutSize,
+      config: layoutConfig,
+    );
+
+    if (mainSlot.mode == TfLayoutSlotMode.grid) {
+      final msgIndex = mainSlot.blocks.indexWhere(
+        (b) => b.type == 'message_panel',
+      );
+      if (msgIndex >= 0) {
+        final before = mainSlot.blocks.sublist(0, msgIndex);
+        final msgBlock = mainSlot.blocks[msgIndex];
+        final after = mainSlot.blocks.sublist(msgIndex + 1);
+        return Column(
+          children: [
+            statusStrip,
+            if (before.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TFSpace.md,
+                  vertical: TFSpace.xs,
+                ),
+                child: TfSlotRenderer(
+                  slot: TfSlotLayout(
+                    mode: TfLayoutSlotMode.grid,
+                    designWidth: mainSlot.designWidth,
+                    blocks: before,
+                  ),
+                  page: 'chat_detail',
+                  size: layoutSize,
+                  config: layoutConfig,
+                ),
+              ),
+            Expanded(
+              child: Builder(
+                builder: (blockCtx) => TfLayoutBlockRegistry.build(
+                  blockCtx,
+                  msgBlock,
+                  blockContext,
+                ),
+              ),
+            ),
+            if (after.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TFSpace.md,
+                  vertical: TFSpace.xs,
+                ),
+                child: TfSlotRenderer(
+                  slot: TfSlotLayout(
+                    mode: TfLayoutSlotMode.grid,
+                    designWidth: mainSlot.designWidth,
+                    blocks: after,
+                  ),
+                  page: 'chat_detail',
+                  size: layoutSize,
+                  config: layoutConfig,
+                ),
+              ),
+          ],
+        );
+      }
+    }
+
+    return Column(
+      children: [
+        statusStrip,
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(TFSpace.sm),
+            child: TfSlotRenderer(
+              slot: mainSlot,
+              page: 'chat_detail',
+              size: layoutSize,
+              config: layoutConfig,
+              blockWrapper: (ctx, block, child) {
+                if (block.type == 'message_panel') {
+                  final rawH = block.h?.toDouble() ?? 560.0;
+                  final h = rawH < 360.0 ? 360.0 : rawH;
+                  return SizedBox(height: h, child: child);
+                }
+                return child;
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -3277,341 +3766,227 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     // 有背景图时顶栏也保持半透明，与整体玻璃层次一致
     final translucentBar =
         Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
-    final essenceButton = IconButton(
-      icon: const Icon(Icons.auto_awesome),
-      onPressed: _openEssenceScreen,
+
+    final rawLayoutConfig =
+        widget.layoutConfigOverride ?? LayoutConfigService.instance.config;
+    final layoutSize = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
+    final compatActive =
+        widget.layoutConfigOverride == null &&
+        LayoutCompatService.instance.isCompatActiveFor(null);
+    final layoutConfig = widget.layoutConfigOverride ??
+        LayoutCompatService.instance.resolveEffectiveConfig(rawLayoutConfig);
+    final pageLayout = layoutConfig.pageLayout('chat_detail', layoutSize);
+    final extractedPanelBlock = compatActive
+        ? tfExtractMessagePanelBlock(rawLayoutConfig, layoutSize)
+        : null;
+    final effectivePanelOverride =
+        widget.messagePanelOverride ??
+        (extractedPanelBlock == null
+            ? null
+            : TfMessagePanelConfig.fromBlock(extractedPanelBlock));
+
+    final appBar = _buildRoomAppBar(
+      context: context,
+      room: room,
+      l10n: l10n,
+      colorScheme: colorScheme,
+      isWide: isWide,
+      translucentBar: translucentBar,
+      isSelectionMode: isSelectionMode,
+      selectedMessageIds: selectedMessageIds,
     );
-    final callButton = _currentRoom?.type == ChatType.direct
-        ? IconButton(
-            icon: const Icon(Icons.videocam_outlined),
-            tooltip: l10n.callStartVideo,
-            onPressed: _startVideoCall,
+
+    final noticeWidget =
+        room.type == ChatType.group &&
+            _groupEnterHint.isNotEmpty &&
+            _showGroupEnterHint
+        ? ChatDetailNotice(
+            text: _groupEnterHint,
+            onDismiss: () {
+              setState(() => _showGroupEnterHint = false);
+              unawaited(
+                DraftService.instance.acknowledge(
+                  'group_enter_hint',
+                  _contactUid.substring(1),
+                  _groupEnterHint,
+                ),
+              );
+            },
           )
         : null;
-    final settingButton = IconButton(
-      icon: const Icon(Icons.more_vert),
-      onPressed: () async {
-        final result = await Navigator.push<ChatMessage>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ChatRoomSettingsScreen(chatRoom: _currentRoom!),
-          ),
-        );
-        if (result != null && mounted) {
-          unawaited(_jumpToMessage(result));
-        }
-        if (mounted && _currentRoom?.type == ChatType.group) {
-          unawaited(_loadMentionUsers());
-          unawaited(_fetchEssenceMessages());
-        }
-      },
-    );
-    List<IconButton> actiontmp = [];
-    if (callButton != null) actiontmp.add(callButton);
-    if (_currentRoom?.type == ChatType.group && _essenceEnabled) {
-      actiontmp.add(essenceButton);
-    }
-    actiontmp.add(settingButton);
 
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        leading: isSelectionMode
-            ? IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: l10n.selectionExit,
-                onPressed: _exitSelection,
-              )
-            : isWide
-            ? IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.go(AppRoutes.chat);
-                  }
-                },
-              )
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.go(AppRoutes.chat),
+    final pinnedBar = room.type == ChatType.group && _pinnedMessages.isNotEmpty
+        ? _buildPinnedMessagesBar()
+        : null;
+    final essenceBar =
+        room.type == ChatType.group &&
+            _essenceMids.isNotEmpty &&
+            _essenceEnabled
+        ? _buildEssenceBar()
+        : null;
+
+    // 默认路径：服务端未配置 chat_detail 时 100% 维持原版 Scaffold
+    if (pageLayout == null) {
+      return Scaffold(
+        resizeToAvoidBottomInset: true,
+        appBar: appBar,
+        body: SafeArea(
+          child: Column(
+            children: [
+              ChatDetailBanners(
+                // 只重建指示器
+                syncIndicator: ListenableBuilder(
+                  listenable: MessageSyncService.instance,
+                  builder: (context, _) =>
+                      SyncIndicator(isSyncing: _isRoomSyncing, hint: _syncHint),
+                ),
+                progress: (_isLoadingMessages || _isLoadingOlder)
+                    ? LinearProgressIndicator(
+                        minHeight: 2,
+                        color: Theme.of(context).colorScheme.primary,
+                        backgroundColor: Colors.transparent,
+                      )
+                    : null,
+                pinnedBar: pinnedBar,
+                essenceBar: essenceBar,
+                notice: noticeWidget,
               ),
-        automaticallyImplyLeading: false,
-        backgroundColor: translucentBar
-            ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.7)
-            : colorScheme.surfaceContainerHighest,
-        surfaceTintColor: Colors.transparent,
-        title: isSelectionMode
-            ? Text(
-                selectedMessageIds.isEmpty
-                    ? l10n.selectionSelectMessages
-                    : l10n.selectionCount(selectedMessageIds.length),
-              )
-            : Row(
-                children: [
-                  InkWell(
-                    onTap: _currentRoom!.type == ChatType.group
-                        ? _openGroupProfile
-                        : null,
-                    customBorder: const CircleBorder(),
-                    child: _buildAvatar(colorScheme),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _currentRoom!.name,
-                          style: const TextStyle(fontSize: 16),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (_currentRoom!.type == ChatType.group)
-                          Text(
-                            l10n.chatDetailGroupChat,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-        actions: isSelectionMode ? const [SizedBox.shrink()] : actiontmp,
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            ChatDetailBanners(
-              // 只重建指示器
-              syncIndicator: ListenableBuilder(
-                listenable: MessageSyncService.instance,
-                builder: (context, _) =>
-                    SyncIndicator(isSyncing: _isRoomSyncing, hint: _syncHint),
-              ),
-              progress: (_isLoadingMessages || _isLoadingOlder)
-                  ? LinearProgressIndicator(
-                      minHeight: 2,
-                      color: Theme.of(context).colorScheme.primary,
-                      backgroundColor: Colors.transparent,
-                    )
-                  : null,
-              pinnedBar:
-                  _currentRoom!.type == ChatType.group &&
-                      _pinnedMessages.isNotEmpty
-                  ? _buildPinnedMessagesBar()
-                  : null,
-              essenceBar:
-                  _currentRoom!.type == ChatType.group &&
-                      _essenceMids.isNotEmpty &&
-                      _essenceEnabled
-                  ? _buildEssenceBar()
-                  : null,
-              notice:
-                  _currentRoom!.type == ChatType.group &&
-                      _groupEnterHint.isNotEmpty &&
-                      _showGroupEnterHint
-                  ? ChatDetailNotice(
-                      text: _groupEnterHint,
-                      onDismiss: () {
-                        setState(() => _showGroupEnterHint = false);
-                        unawaited(
-                          DraftService.instance.acknowledge(
-                            'group_enter_hint',
-                            _contactUid.substring(1),
-                            _groupEnterHint,
-                          ),
-                        );
-                      },
-                    )
-                  : null,
-            ),
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: NotificationListener<ScrollMetricsNotification>(
-                      onNotification: _onScrollMetricsChanged,
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: _onUserScroll,
-                        // 已读回执不改变消息列表
-                        child: ValueListenableBuilder<int>(
-                          valueListenable:
-                              ChatDataService.instance.readReceiptRevision,
-                          builder: (context, _, _) => Consumer(
-                            builder: (context, messageRef, _) {
-                              final messages = messageRef.watch(
-                                roomMessagesProvider(_contactUid),
-                              );
-                              return ValueListenableBuilder<Set<String>>(
-                                valueListenable: _entranceKeys,
-                                builder: (context, entranceKeys, _) {
-                                  return ValueListenableBuilder<int>(
-                                    valueListenable: _activityRevision,
-                                    builder: (context, _, _) {
-                                      // 对方上传中的占位消息
-                                      final displayMessages =
-                                          ChatMessage.dedupeByMid(
-                                            _uploadingStatuses.isEmpty
-                                                ? messages
-                                                : [
-                                                    ...messages,
-                                                    ..._buildUploadPlaceholderMessages(),
-                                                  ],
-                                          );
-                                      return MessageListView(
-                                        messages: displayMessages,
-                                        entranceKeys: entranceKeys,
-                                        scrollController: scrollController,
-                                        listController: _messageListController,
-                                        galleryItems: gallery.items,
-                                        imageIndexById: gallery.indexById,
-                                        essenceMids: _essenceMids,
-                                        pinnedMessages: _pinnedMessages,
-                                        essenceEnabled: _essenceEnabled,
-                                        currentRoom: room,
-                                        canModerateGroup: _canModerateGroup,
-                                        onRefresh: _onRefresh,
-                                        onReply: _startReply,
-                                        onForward: _startForward,
-                                        onRecall: _recallMessage,
-                                        onDelete: _deleteLocalMessage,
-                                        onRetry: _resendMessage,
-                                        onQuoteTap: _scrollToQuotedMessage,
-                                        onPinToggle: _togglePin,
-                                        onEssenceToggle: _toggleEssence,
-                                        canRecall: _canRecall,
-                                        canDeleteLocally: _canDeleteLocally,
-                                        noMessagesText:
-                                            l10n.chatDetailNoMessages,
-                                        colorScheme: colorScheme,
-                                        isLoading: _isLoadingMessages,
-                                        errorText: _messagesError,
-                                        highlightedMid: _flashMid,
-                                        isSelectionMode: isSelectionMode,
-                                        selectedMessageKeys: selectedMessageIds,
-                                        onEnterSelectionMode: _enterSelection,
-                                        onToggleSelection: _toggleSelection,
-                                        readReceiptEnabled:
-                                            FeatureFlags.instance.readReceipt,
-                                        peerReadSeq: room.type == ChatType.group
-                                            ? null
-                                            : ChatDataService.instance
-                                                  .peerReadSeq(_contactUid),
-                                        groupReadCounts:
-                                            room.type == ChatType.group
-                                            ? ChatDataService
-                                                  .instance
-                                                  .groupReadCounts
-                                            : const {},
-                                      );
-                                    },
-                                  );
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 12,
-                    bottom: 8,
-                    child: AnimatedScale(
-                      scale: _showBackToBottom ? 1 : 0.8,
-                      duration: TFMotion.respecting(context, TFMotion.base),
-                      child: AnimatedOpacity(
-                        opacity: _showBackToBottom ? 1 : 0,
-                        duration: TFMotion.respecting(context, TFMotion.base),
-                        child: IgnorePointer(
-                          ignoring: !_showBackToBottom,
-                          child: FloatingActionButton.small(
-                            heroTag: 'chat-back-to-bottom',
-                            tooltip: l10n.chatBackToBottom,
-                            onPressed: _scrollToBottom,
-                            child: const Icon(Icons.arrow_downward),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            AnimatedSwitcher(
-              duration: TFMotion.respecting(context, TFMotion.fast),
-              switchInCurve: TFMotion.standard,
-              switchOutCurve: TFMotion.standard,
-              transitionBuilder: (Widget child, Animation<double> animation) {
-                return SlideTransition(
-                  position:
-                      Tween<Offset>(
-                        begin: const Offset(0, -0.3),
-                        end: Offset.zero,
-                      ).animate(
-                        CurvedAnimation(
-                          parent: animation,
-                          curve: TFMotion.standard,
-                        ),
-                      ),
-                  child: SizeTransition(
-                    sizeFactor: animation,
-                    axisAlignment: -1.0,
-                    child: FadeTransition(opacity: animation, child: child),
-                  ),
-                );
-              },
-              child: ValueListenableBuilder<int>(
-                valueListenable: _activityRevision,
-                builder: (context, _, _) {
-                  final typingStatuses = _typingStatuses;
-                  return typingStatuses.isNotEmpty
-                      ? TypingIndicator(
-                          key: ValueKey(
-                            typingStatuses.map((s) => s.compositeKey).toList(),
-                          ),
-                          typingStatuses: typingStatuses,
-                        )
-                      : const SizedBox.shrink(
-                          key: ValueKey('typing-indicator-none'),
-                        );
-                },
-              ),
-            ),
-            RoomSelectionMode(
-              visible: isSelectionMode,
-              selectedCount: selectedMessageIds.length,
-              onClose: _exitSelection,
-              onCopy: _copySelectedMessages,
-              onRedirect: _mergeForwardSelected,
-              onRedirectToCurrentChat: _redirectToCurrentChat,
-            ),
-            if (!isSelectionMode) ...[
-              // WS 断开时明确提示
-              const WsConnectionStrip(),
-              FailedMessagesBar(
-                count: _failedMessages.length,
-                onRetryAll: _retryAllFailed,
-              ),
-              ChatInputBar(
-                roomId: _contactUid,
-                controller: _messageController,
-                autofocus: !_hasInitialMessageTarget,
-                onSend: _sendMessage,
-                onFilePicked: _sendMediaMessage,
-                onServerFilePicked: _sendServerFile,
-                onVoiceRecorded: _sendVoiceMessage,
-                mentionUsers: _mentionUsers,
-                actionMessage: replyingTo ?? forwardingTo,
-                actionIsForward: forwardingTo != null,
-                onClearAction: _clearReplyAction,
+              Expanded(
+                child: _buildMessagePanelColumn(
+                  context: context,
+                  room: room,
+                  scrollController: scrollController,
+                  isSelectionMode: isSelectionMode,
+                  selectedMessageIds: selectedMessageIds,
+                  replyingTo: replyingTo,
+                  forwardingTo: forwardingTo,
+                  gallery: gallery,
+                  colorScheme: colorScheme,
+                  l10n: l10n,
+                  panelConfig: effectivePanelOverride,
+                  layoutStyles: layoutConfig.styles,
+                ),
               ),
             ],
-          ],
+          ),
+        ),
+      );
+    }
+
+    final topSlot = pageLayout.slots['top'];
+    final mainSlot = pageLayout.slots['main'];
+    final asideSlot = pageLayout.slots['aside'];
+    final showAside =
+        layoutSize == TfLayoutSize.expanded &&
+        asideSlot != null &&
+        asideSlot.blocks.isNotEmpty;
+
+    final pinnedEssenceWidget = (pinnedBar != null || essenceBar != null)
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [?pinnedBar, ?essenceBar],
+          )
+        : null;
+
+    final fallbackPanel = _buildMessagePanelColumn(
+      context: context,
+      room: room,
+      scrollController: scrollController,
+      isSelectionMode: isSelectionMode,
+      selectedMessageIds: selectedMessageIds,
+      replyingTo: replyingTo,
+      forwardingTo: forwardingTo,
+      gallery: gallery,
+      colorScheme: colorScheme,
+      l10n: l10n,
+      panelConfig: widget.messagePanelOverride,
+      layoutStyles: layoutConfig.styles,
+    );
+
+    final mainArea = _buildMainSlotArea(
+      context: context,
+      mainSlot: mainSlot,
+      layoutConfig: layoutConfig,
+      layoutSize: layoutSize,
+      fallbackPanel: fallbackPanel,
+    );
+
+    return TfChatDetailScope(
+      room: room,
+      headerBuilder: (_) => appBar,
+      noticeWidget: noticeWidget,
+      pinnedEssenceWidget: pinnedEssenceWidget,
+      messagePanelBuilder: (ctx, blockConfig) => _buildMessagePanelColumn(
+        context: ctx,
+        room: room,
+        scrollController: scrollController,
+        isSelectionMode: isSelectionMode,
+        selectedMessageIds: selectedMessageIds,
+        replyingTo: replyingTo,
+        forwardingTo: forwardingTo,
+        gallery: gallery,
+        colorScheme: colorScheme,
+        l10n: l10n,
+        panelConfig: widget.messagePanelOverride ?? blockConfig,
+        layoutStyles: layoutConfig.styles,
+      ),
+      groupMembers: _mentionUsers,
+      groupMemberCount: _groupMemberCount,
+      groupDescription: _groupDescription,
+      // 局部 Consumer 抽取媒体消息，不在 ChatDetailScreen.build 顶层 watch 消息流
+      sharedFilesBuilder: (_) => Consumer(
+        builder: (ctx, msgRef, _) {
+          final msgs = msgRef.watch(roomMessagesProvider(_contactUid));
+          final files = [
+            for (var i = msgs.length - 1; i >= 0; i--)
+              if (!msgs[i].isDeleted && msgs[i].media != null) msgs[i],
+          ];
+          return TfSharedFilesCard(files: files);
+        },
+      ),
+      onOpenGroupProfile: room.type == ChatType.group
+          ? _openGroupProfile
+          : null,
+      onOpenUser: (uid) => context.push('/user/$uid'),
+      child: Scaffold(
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (topSlot != null && topSlot.blocks.isNotEmpty)
+                TfSlotRenderer(
+                  slot: topSlot,
+                  page: 'chat_detail',
+                  size: layoutSize,
+                  config: layoutConfig,
+                  spacing: 0,
+                  applyBlockStyle: false,
+                ),
+              Expanded(
+                child: showAside
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: mainArea),
+                          const VerticalDivider(width: 1),
+                          SizedBox(
+                            width: 296,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(TFSpace.md),
+                              child: TfSlotRenderer(
+                                slot: asideSlot,
+                                page: 'chat_detail',
+                                size: layoutSize,
+                                config: layoutConfig,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : mainArea,
+              ),
+            ],
+          ),
         ),
       ),
     );
