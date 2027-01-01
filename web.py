@@ -4335,6 +4335,7 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         return Response(body, status=200, mimetype="application/json", headers=headers)
 
     # 公开布局接口：与 /client/theme 相互独立，ETag 各自计算。
+    layout_payload_lock = threading.Lock()
     layout_payload_cache = (None, None, None, None)
 
     @app.route("/client/layout")
@@ -4347,19 +4348,37 @@ def main(port_api : int, port_tcp : int, pub_pem, pri, ImgCaptcha, user_cursor, 
         except Exception:
             raw_layout = None
             version = 1
-        cached_raw, cached_version, body, etag = layout_payload_cache
-        if cached_raw is not raw_layout or cached_version != version:
-            layout = normalize_layout(raw_layout)
-            payload = {
-                "schema": layout.get("schema", 1),
-                "version": version,
-                "layout": layout,
-            }
-            body = json.dumps(
-                payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            )
-            etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
-            layout_payload_cache = (raw_layout, version, body, etag)
+        try:
+            raw_digest = hashlib.sha256(
+                json.dumps(
+                    raw_layout,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest()
+        except Exception:
+            raw_digest = None
+        with layout_payload_lock:
+            cached_digest, cached_version, body, etag = layout_payload_cache
+            if (
+                raw_digest is None
+                or cached_digest != raw_digest
+                or cached_version != version
+            ):
+                layout = normalize_layout(raw_layout)
+                payload = {
+                    "schema": layout.get("schema", 1),
+                    "version": version,
+                    "layout": layout,
+                }
+                body = json.dumps(
+                    payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                )
+                etag = '"' + hashlib.sha256(body.encode("utf-8")).hexdigest() + '"'
+                if raw_digest is not None:
+                    layout_payload_cache = (raw_digest, version, body, etag)
         headers = {
             "ETag": etag,
             "Cache-Control": "no-cache",

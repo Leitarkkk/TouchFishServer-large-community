@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,7 +9,12 @@ import '../../services/layout_image_loader.dart';
 
 /// Renders a server-configurable icon slot from `layout.icons` with safe
 /// fallback to the built-in Material [fallback] icon while loading or on error.
+const int kMaxLayoutIconCacheEntries = 64;
+
 class TfLayoutIcon extends StatefulWidget {
+  /// Drops all in-memory layout icon images (e.g. on community switch/logout).
+  static void clearCache() => _TfLayoutIconState.clearCache();
+
   final String slot;
   final IconData fallback;
   final bool selected;
@@ -33,7 +39,26 @@ class TfLayoutIcon extends StatefulWidget {
 }
 
 class _TfLayoutIconState extends State<TfLayoutIcon> {
-  static final Map<String, MemoryImage> _cache = <String, MemoryImage>{};
+  static final LinkedHashMap<String, MemoryImage> _cache =
+      LinkedHashMap<String, MemoryImage>();
+
+  static void clearCache() {
+    _cache.clear();
+  }
+
+  static MemoryImage? _cacheGet(String key) {
+    final value = _cache.remove(key);
+    if (value != null) _cache[key] = value;
+    return value;
+  }
+
+  static void _cachePut(String key, MemoryImage image) {
+    _cache.remove(key);
+    _cache[key] = image;
+    while (_cache.length > kMaxLayoutIconCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
 
   MemoryImage? _image;
   String _activeUrl = '';
@@ -96,7 +121,7 @@ class _TfLayoutIconState extends State<TfLayoutIcon> {
         }
       }
       final cacheKey = '${baseUrl ?? ''}|$url';
-      final cached = _cache[cacheKey];
+      final cached = _cacheGet(cacheKey);
       if (cached != null) {
         if (mounted && gen == _generation) setState(() => _image = cached);
         return;
@@ -109,7 +134,7 @@ class _TfLayoutIconState extends State<TfLayoutIcon> {
         return;
       }
       final img = MemoryImage(bytes);
-      _cache[cacheKey] = img;
+      _cachePut(cacheKey, img);
       setState(() => _image = img);
     } catch (_) {
       if (mounted && gen == _generation) setState(() => _image = null);

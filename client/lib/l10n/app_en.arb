@@ -2770,5 +2770,43 @@
   "layoutInviteCopied": "Invite code copied",
   "layoutInviteEmpty": "No invite code is available for this community",
   "layoutCommunityPulseTitle": "Community pulse",
-  "layoutCommunityPulseEmpty": "Community activity data isn't available yet"
+  "layoutCommunityPulseEmpty": "Community activity data isn't available yet",
+  "communityInsecureHttpWarning": "This community uses unencrypted HTTP without a pinned public key, so server key changes cannot be verified. Use HTTPS or pin an RSA public key via a community code or manual entry.",
+  "communityInsecureHttpBadge": "HTTP (unpinned)",
+  "communitySelectTitle": "Select community",
+  "communitySelectSubtitle": "Choose a community first. Its custom theme, layout, icons, and background load only after sign-in.",
+  "communitySelectEmpty": "No communities yet. Tap Community code or Add server in the top-right corner.",
+  "communityMoreOptions": "More options",
+  "communitySwitchTooltip": "Switch community",
+  "layoutDisplayModeTooltip": "Display mode",
+  "layoutDisplayModeHeader": "Display mode (saved per community)",
+  "layoutDisplayModeAuto": "Auto (default)",
+  "layoutDisplayModeCompat": "Always use compatibility mode",
+  "layoutDisplayModeSite": "Always use site layout",
+  "layoutDisplayModeAutoShort": "Auto",
+  "layoutDisplayModeCompatShort": "Compat mode",
+  "layoutDisplayModeSiteShort": "Site layout",
+  "layoutCompatDialogTitle": "Layout display issue detected",
+  "layoutCompatRememberChoice": "Remember choice for this community",
+  "layoutCompatKeepAsIs": "Keep as is",
+  "layoutCompatOpenInCompat": "Open in compatibility mode",
+  "layoutDraftPreviewIssues": "Draft preview · {count} issue(s) ({detail})",
+  "@layoutDraftPreviewIssues": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutDraftPreviewOk": "Draft preview · compatibility checks passed",
+  "layoutDraftPreviewExit": "Exit preview",
+  "debugLayoutDraftPreviewTitle": "Layout draft preview (layout_draft)",
+  "debugLayoutDraftPreviewOnSubtitle": "Previewing the unpublished server draft. Compatibility diagnostics appear in the top-right corner.",
+  "debugLayoutDraftPreviewOffSubtitle": "Root only: fetch server layout_draft and preview it temporarily.",
+  "debugLayoutDraftPreviewDisabled": "Exited layout draft preview",
+  "debugLayoutDraftPreviewEnabled": "Layout draft preview enabled",
+  "debugLayoutDraftPreviewEmpty": "No layout_draft is currently available on the server"
 }

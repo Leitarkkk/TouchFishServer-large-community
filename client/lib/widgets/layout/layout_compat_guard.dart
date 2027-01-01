@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../models/layout_config.dart';
 import '../../services/community_service.dart';
 import '../../services/layout_compat_service.dart';
 import '../../services/layout_config_service.dart';
 import '../../theme/tokens.dart';
 import '../../utils/talker.dart';
+import 'slot_renderer.dart';
 
 enum TfCompatIssueKind {
   schemaIncompatible,
@@ -38,6 +40,7 @@ class TfMeasuredBlockRect {
   final bool isFixedHeight;
   final double minWidth;
   final double minHeight;
+  final bool isInteractive;
   final bool hasError;
 
   const TfMeasuredBlockRect({
@@ -48,6 +51,7 @@ class TfMeasuredBlockRect {
     required this.isFixedHeight,
     required this.minWidth,
     required this.minHeight,
+    this.isInteractive = true,
     this.hasError = false,
   });
 }
@@ -74,7 +78,7 @@ List<TfCompatIssue> tfEvaluateCompatIssues({
     final a = blocks[i];
     for (var j = i + 1; j < blocks.length; j++) {
       final b = blocks[j];
-      if (a.allowOverlap || b.allowOverlap) continue;
+      if (a.allowOverlap || b.allowOverlap || !a.isInteractive || !b.isInteractive) continue;
       final intersection = a.rect.intersect(b.rect);
       if (intersection.width > 0 &&
           intersection.height > 0 &&
@@ -193,6 +197,7 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
     super.initState();
     LayoutConfigService.instance.addListener(_onServiceChanged);
     LayoutCompatService.instance.addListener(_onServiceChanged);
+    TfBlockErrorReporter.recentErrorBlockIds.addListener(_onServiceChanged);
     _scheduleCheck();
   }
 
@@ -224,6 +229,7 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
   void dispose() {
     LayoutConfigService.instance.removeListener(_onServiceChanged);
     LayoutCompatService.instance.removeListener(_onServiceChanged);
+    TfBlockErrorReporter.recentErrorBlockIds.removeListener(_onServiceChanged);
     super.dispose();
   }
 
@@ -251,6 +257,7 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
       return const [];
     }
     final measured = <TfMeasuredBlockRect>[];
+    final errorIds = TfBlockErrorReporter.recentErrorBlockIds.value;
     void visit(RenderObject node) {
       if (node is RenderMetaData) {
         final meta = node.metaData;
@@ -276,7 +283,10 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
               minHeight: meta['min_h'] is num
                   ? (meta['min_h'] as num).toDouble()
                   : 0.0,
-              hasError: meta['has_error'] == true,
+              isInteractive: meta['interactive'] != false,
+              hasError:
+                  meta['has_error'] == true ||
+                  errorIds.contains((meta['id'] ?? '').toString()),
             ),
           );
         }
@@ -354,8 +364,12 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) {
             final scheme = Theme.of(context).colorScheme;
+            final l10n = AppLocalizations.of(context);
             return AlertDialog(
-              title: const Text('检测到布局显示异常'),
+              title: Text(
+                l10n?.layoutCompatDialogTitle ??
+                    'Layout display issue detected',
+              ),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -381,7 +395,10 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text('记住此社区的选择'),
+                      title: Text(
+                        l10n?.layoutCompatRememberChoice ??
+                            'Remember choice for this community',
+                      ),
                       value: remember,
                       onChanged: (value) {
                         setDialogState(() => remember = value ?? false);
@@ -393,11 +410,14 @@ class _TfLayoutCompatGuardState extends State<TfLayoutCompatGuard> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('保持原样'),
+                  child: Text(l10n?.layoutCompatKeepAsIs ?? 'Keep as is'),
                 ),
                 FilledButton(
                   onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('以兼容模式打开'),
+                  child: Text(
+                    l10n?.layoutCompatOpenInCompat ??
+                        'Open in compatibility mode',
+                  ),
                 ),
               ],
             );
@@ -458,14 +478,20 @@ class _DraftPreviewBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     final hasIssues = issues.isNotEmpty;
     final bgColor = hasIssues
         ? scheme.errorContainer
         : scheme.surfaceContainerLowest;
     final fgColor = hasIssues ? scheme.onErrorContainer : scheme.onSurface;
     final statusText = hasIssues
-        ? '草稿预览中 · 发现 ${issues.length} 项异常（${issues.first.description}）'
-        : '草稿预览中 · 兼容检测通过';
+        ? (l10n?.layoutDraftPreviewIssues(
+                issues.length,
+                issues.first.description,
+              ) ??
+              'Draft preview · ${issues.length} issue(s) (${issues.first.description})')
+        : (l10n?.layoutDraftPreviewOk ??
+              'Draft preview · compatibility checks passed');
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 380),
@@ -512,7 +538,7 @@ class _DraftPreviewBadge extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: onExit,
-                child: const Text('退出预览'),
+                child: Text(l10n?.layoutDraftPreviewExit ?? 'Exit preview'),
               ),
             ],
           ),

@@ -204,6 +204,7 @@ class TFShellAppBar extends StatelessWidget {
 
   Widget _buildDisplayModeMenu(BuildContext context) {
     final compat = LayoutCompatService.instance;
+    final l10n = AppLocalizations.of(context);
     return ListenableBuilder(
       listenable: compat,
       builder: (context, _) {
@@ -213,7 +214,7 @@ class TFShellAppBar extends StatelessWidget {
             : compat.modeFor(communityKey);
         return PopupMenuButton<TfCommunityDisplayMode>(
           key: const ValueKey('tf-shell-appbar-item-display-mode'),
-          tooltip: '显示模式',
+          tooltip: l10n?.layoutDisplayModeTooltip ?? 'Display mode',
           icon: Icon(
             mode == TfCommunityDisplayMode.compat
                 ? Icons.layers_clear_outlined
@@ -225,25 +226,34 @@ class TFShellAppBar extends StatelessWidget {
             compat.setMode(communityKey, selected);
           },
           itemBuilder: (_) => [
-            const PopupMenuItem<TfCommunityDisplayMode>(
+            PopupMenuItem<TfCommunityDisplayMode>(
               enabled: false,
               height: 28,
-              child: Text('显示模式（按社区本地保存）', style: TextStyle(fontSize: 11)),
+              child: Text(
+                l10n?.layoutDisplayModeHeader ??
+                    'Display mode (saved per community)',
+                style: const TextStyle(fontSize: 11),
+              ),
             ),
             CheckedPopupMenuItem<TfCommunityDisplayMode>(
               value: TfCommunityDisplayMode.auto,
               checked: mode == TfCommunityDisplayMode.auto,
-              child: const Text('自动（默认）'),
+              child: Text(l10n?.layoutDisplayModeAuto ?? 'Auto (default)'),
             ),
             CheckedPopupMenuItem<TfCommunityDisplayMode>(
               value: TfCommunityDisplayMode.compat,
               checked: mode == TfCommunityDisplayMode.compat,
-              child: const Text('始终使用兼容模式'),
+              child: Text(
+                l10n?.layoutDisplayModeCompat ??
+                    'Always use compatibility mode',
+              ),
             ),
             CheckedPopupMenuItem<TfCommunityDisplayMode>(
               value: TfCommunityDisplayMode.site,
               checked: mode == TfCommunityDisplayMode.site,
-              child: const Text('始终使用站点布局'),
+              child: Text(
+                l10n?.layoutDisplayModeSite ?? 'Always use site layout',
+              ),
             ),
           ],
         );

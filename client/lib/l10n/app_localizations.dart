@@ -13047,6 +13047,174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Community activity data isn\'t available yet'**
   String get layoutCommunityPulseEmpty;
+
+  /// No description provided for @communityInsecureHttpWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This community uses unencrypted HTTP without a pinned public key, so server key changes cannot be verified. Use HTTPS or pin an RSA public key via a community code or manual entry.'**
+  String get communityInsecureHttpWarning;
+
+  /// No description provided for @communityInsecureHttpBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTP (unpinned)'**
+  String get communityInsecureHttpBadge;
+
+  /// No description provided for @communitySelectTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Select community'**
+  String get communitySelectTitle;
+
+  /// No description provided for @communitySelectSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a community first. Its custom theme, layout, icons, and background load only after sign-in.'**
+  String get communitySelectSubtitle;
+
+  /// No description provided for @communitySelectEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No communities yet. Tap Community code or Add server in the top-right corner.'**
+  String get communitySelectEmpty;
+
+  /// No description provided for @communityMoreOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'More options'**
+  String get communityMoreOptions;
+
+  /// No description provided for @communitySwitchTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch community'**
+  String get communitySwitchTooltip;
+
+  /// No description provided for @layoutDisplayModeTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Display mode'**
+  String get layoutDisplayModeTooltip;
+
+  /// No description provided for @layoutDisplayModeHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Display mode (saved per community)'**
+  String get layoutDisplayModeHeader;
+
+  /// No description provided for @layoutDisplayModeAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (default)'**
+  String get layoutDisplayModeAuto;
+
+  /// No description provided for @layoutDisplayModeCompat.
+  ///
+  /// In en, this message translates to:
+  /// **'Always use compatibility mode'**
+  String get layoutDisplayModeCompat;
+
+  /// No description provided for @layoutDisplayModeSite.
+  ///
+  /// In en, this message translates to:
+  /// **'Always use site layout'**
+  String get layoutDisplayModeSite;
+
+  /// No description provided for @layoutDisplayModeAutoShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get layoutDisplayModeAutoShort;
+
+  /// No description provided for @layoutDisplayModeCompatShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Compat mode'**
+  String get layoutDisplayModeCompatShort;
+
+  /// No description provided for @layoutDisplayModeSiteShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Site layout'**
+  String get layoutDisplayModeSiteShort;
+
+  /// No description provided for @layoutCompatDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Layout display issue detected'**
+  String get layoutCompatDialogTitle;
+
+  /// No description provided for @layoutCompatRememberChoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember choice for this community'**
+  String get layoutCompatRememberChoice;
+
+  /// No description provided for @layoutCompatKeepAsIs.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep as is'**
+  String get layoutCompatKeepAsIs;
+
+  /// No description provided for @layoutCompatOpenInCompat.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in compatibility mode'**
+  String get layoutCompatOpenInCompat;
+
+  /// No description provided for @layoutDraftPreviewIssues.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft preview · {count} issue(s) ({detail})'**
+  String layoutDraftPreviewIssues(int count, String detail);
+
+  /// No description provided for @layoutDraftPreviewOk.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft preview · compatibility checks passed'**
+  String get layoutDraftPreviewOk;
+
+  /// No description provided for @layoutDraftPreviewExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit preview'**
+  String get layoutDraftPreviewExit;
+
+  /// No description provided for @debugLayoutDraftPreviewTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Layout draft preview (layout_draft)'**
+  String get debugLayoutDraftPreviewTitle;
+
+  /// No description provided for @debugLayoutDraftPreviewOnSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Previewing the unpublished server draft. Compatibility diagnostics appear in the top-right corner.'**
+  String get debugLayoutDraftPreviewOnSubtitle;
+
+  /// No description provided for @debugLayoutDraftPreviewOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Root only: fetch server layout_draft and preview it temporarily.'**
+  String get debugLayoutDraftPreviewOffSubtitle;
+
+  /// No description provided for @debugLayoutDraftPreviewDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Exited layout draft preview'**
+  String get debugLayoutDraftPreviewDisabled;
+
+  /// No description provided for @debugLayoutDraftPreviewEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Layout draft preview enabled'**
+  String get debugLayoutDraftPreviewEnabled;
+
+  /// No description provided for @debugLayoutDraftPreviewEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No layout_draft is currently available on the server'**
+  String get debugLayoutDraftPreviewEmpty;
 }
 
 class _AppLocalizationsDelegate

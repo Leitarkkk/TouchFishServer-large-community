@@ -214,25 +214,27 @@ class DebugOptionsScreen extends StatelessWidget {
                     Icons.preview_outlined,
                     color: colorScheme.primary,
                   ),
-                  title: const Text('布局草稿预览（layout_draft）'),
+                  title: Text(l10n.debugLayoutDraftPreviewTitle),
                   subtitle: Text(
                     enabled
-                        ? '正在预览服务端未发布草稿，右上角显示兼容检测诊断。'
-                        : '仅 root 可用：拉取服务端 layout_draft 并临时预览效果。',
+                        ? l10n.debugLayoutDraftPreviewOnSubtitle
+                        : l10n.debugLayoutDraftPreviewOffSubtitle,
                   ),
                   value: enabled,
                   onChanged: (next) async {
                     if (!next) {
                       layoutService.disableDraftPreview();
-                      TouchFishSnackbarService.instance.show('已退出布局草稿预览');
+                      TouchFishSnackbarService.instance.show(
+                        l10n.debugLayoutDraftPreviewDisabled,
+                      );
                       return;
                     }
                     final ok = await layoutService.enableDraftPreview();
                     if (!context.mounted) return;
                     TouchFishSnackbarService.instance.show(
                       ok
-                          ? '已开启布局草稿预览'
-                          : '当前服务端暂无可用的 layout_draft 草稿',
+                          ? l10n.debugLayoutDraftPreviewEnabled
+                          : l10n.debugLayoutDraftPreviewEmpty,
                       type: ok ? SnackbarType.info : SnackbarType.warning,
                     );
                   },

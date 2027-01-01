@@ -40,7 +40,11 @@ bool isValidLayoutImageBytes(Uint8List bytes) {
 ///
 /// * Validates URLs with [isValidThemeUrl] and resolves relative paths against
 ///   a supplied base URL.
-/// * Rejects credentials, internal/private hosts and redirects to them.
+/// * Rejects credentials, internal/private hosts, and cross-origin redirects
+///   to them. Same-origin redirects of relative assets on the configured server
+///   are allowed so localhost/LAN deployments keep working.
+/// * Note: DNS rebinding cannot be prevented here without low-level socket IP
+///   pinning (not available on Web or via the standard `package:http` client).
 /// * Never sends cookies or auth headers.
 /// * Enforces a 5 MB body limit and 10 s timeout, validates magic bytes only.
 /// * Returns null on every failure instead of throwing.
@@ -76,12 +80,17 @@ class LayoutImageLoader {
   /// against [baseUrl]. Returns null on any failure and never throws.
   Future<Uint8List?> load(String url, {String? baseUrl}) async {
     try {
-      final uri = _resolveInitialUri(url, baseUrl);
+      final trimmed = url.trim();
+      final allowSameOriginLocal = trimmed.startsWith('/');
+      final uri = _resolveInitialUri(trimmed, baseUrl);
       if (uri == null) return null;
       final key = uri.toString();
       final cached = _cacheGet(key);
       if (cached != null) return cached;
-      final bytes = await _fetch(uri);
+      final bytes = await _fetch(
+        uri,
+        allowSameOriginLocal: allowSameOriginLocal,
+      );
       if (bytes == null) return null;
       _cachePut(key, bytes);
       return bytes;
@@ -96,10 +105,17 @@ class LayoutImageLoader {
     _cacheBytes = 0;
   }
 
-  Future<Uint8List?> _fetch(Uri initial) async {
+  Future<Uint8List?> _fetch(
+    Uri initial, {
+    bool allowSameOriginLocal = false,
+  }) async {
     final client = _client ?? http.Client();
     try {
-      return await _fetchWithRedirects(client, initial).timeout(_timeout);
+      return await _fetchWithRedirects(
+        client,
+        initial,
+        allowSameOriginLocal: allowSameOriginLocal,
+      ).timeout(_timeout);
     } finally {
       if (_client == null) client.close();
     }
@@ -107,8 +123,9 @@ class LayoutImageLoader {
 
   Future<Uint8List?> _fetchWithRedirects(
     http.Client client,
-    Uri initial,
-  ) async {
+    Uri initial, {
+    bool allowSameOriginLocal = false,
+  }) async {
     var current = initial;
     var redirects = 0;
     while (true) {
@@ -121,7 +138,11 @@ class LayoutImageLoader {
         final location = _readHeader(response.headers, 'location');
         await _discard(response);
         if (redirects >= _maxRedirects) return null;
-        final next = _resolveRedirect(current, location);
+        final next = _resolveRedirect(
+          current,
+          location,
+          originRoot: allowSameOriginLocal ? initial : null,
+        );
         if (next == null) return null;
         redirects++;
         current = next;
@@ -203,7 +224,7 @@ class LayoutImageLoader {
     return _validateAbsoluteHttpUri(uri);
   }
 
-  Uri? _resolveRedirect(Uri current, String? location) {
+  Uri? _resolveRedirect(Uri current, String? location, {Uri? originRoot}) {
     if (location == null) return null;
     final trimmed = location.trim();
     if (trimmed.isEmpty) return null;
@@ -224,16 +245,26 @@ class LayoutImageLoader {
     } catch (_) {
       return null;
     }
-    return _validateAbsoluteHttpUri(resolved);
+    final isSameOriginLocal =
+        originRoot != null &&
+        resolved.hasScheme &&
+        (resolved.scheme == 'http' || resolved.scheme == 'https') &&
+        resolved.scheme == originRoot.scheme &&
+        resolved.host.toLowerCase() == originRoot.host.toLowerCase() &&
+        resolved.port == originRoot.port;
+    return _validateAbsoluteHttpUri(
+      resolved,
+      skipHostBlock: isSameOriginLocal,
+    );
   }
 
-  Uri? _validateAbsoluteHttpUri(Uri uri) {
+  Uri? _validateAbsoluteHttpUri(Uri uri, {bool skipHostBlock = false}) {
     if (!uri.hasScheme || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return null;
     }
     if (!uri.hasAuthority || uri.host.isEmpty) return null;
     if (uri.userInfo.isNotEmpty || uri.authority.contains('@')) return null;
-    if (_isBlockedHost(uri.host)) return null;
+    if (!skipHostBlock && _isBlockedHost(uri.host)) return null;
     return uri;
   }
 

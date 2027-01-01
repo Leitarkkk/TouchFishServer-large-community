@@ -494,6 +494,9 @@ class _ChatInputBarState extends State<ChatInputBar> {
             curve: Curves.easeInOut,
             child: _isExpanded
                 ? DefaultTabController(
+                    key: ValueKey(
+                      'chat-input-tabs-${hasAttachment ? 1 : 0}-${showEmoji ? 1 : 0}-${tabs.length}',
+                    ),
                     length: tabs.length,
                     child: Container(
                       height: 300,

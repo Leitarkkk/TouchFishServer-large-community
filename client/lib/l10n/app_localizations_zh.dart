@@ -6804,4 +6804,90 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get layoutCommunityPulseEmpty => '社区动态数据暂未接入';
+
+  @override
+  String get communityInsecureHttpWarning => '此社区使用未加密的明文 HTTP 且未固定公钥，无法验证服务端公钥是否变更。建议改用 HTTPS 或通过社区码/手动粘贴 RSA 公钥绑定。';
+
+  @override
+  String get communityInsecureHttpBadge => '明文 HTTP（未固定公钥）';
+
+  @override
+  String get communitySelectTitle => '选择社区';
+
+  @override
+  String get communitySelectSubtitle => '先选择要连接的社区，登录成功后才会加载该社区的自定义主题、布局、图标与背景。';
+
+  @override
+  String get communitySelectEmpty => '尚未添加任何社区，请点击右上角「社区码」或「添加服务器」。';
+
+  @override
+  String get communityMoreOptions => '更多选项';
+
+  @override
+  String get communitySwitchTooltip => '切换社区';
+
+  @override
+  String get layoutDisplayModeTooltip => '显示模式';
+
+  @override
+  String get layoutDisplayModeHeader => '显示模式（按社区本地保存）';
+
+  @override
+  String get layoutDisplayModeAuto => '自动（默认）';
+
+  @override
+  String get layoutDisplayModeCompat => '始终使用兼容模式';
+
+  @override
+  String get layoutDisplayModeSite => '始终使用站点布局';
+
+  @override
+  String get layoutDisplayModeAutoShort => '自动';
+
+  @override
+  String get layoutDisplayModeCompatShort => '兼容模式';
+
+  @override
+  String get layoutDisplayModeSiteShort => '站点布局';
+
+  @override
+  String get layoutCompatDialogTitle => '检测到布局显示异常';
+
+  @override
+  String get layoutCompatRememberChoice => '记住此社区的选择';
+
+  @override
+  String get layoutCompatKeepAsIs => '保持原样';
+
+  @override
+  String get layoutCompatOpenInCompat => '以兼容模式打开';
+
+  @override
+  String layoutDraftPreviewIssues(int count, String detail) {
+    return '草稿预览中 · 发现 $count 项异常（$detail）';
+  }
+
+  @override
+  String get layoutDraftPreviewOk => '草稿预览中 · 兼容检测通过';
+
+  @override
+  String get layoutDraftPreviewExit => '退出预览';
+
+  @override
+  String get debugLayoutDraftPreviewTitle => '布局草稿预览（layout_draft）';
+
+  @override
+  String get debugLayoutDraftPreviewOnSubtitle => '正在预览服务端未发布草稿，右上角显示兼容检测诊断。';
+
+  @override
+  String get debugLayoutDraftPreviewOffSubtitle => '仅 root 可用：拉取服务端 layout_draft 并临时预览效果。';
+
+  @override
+  String get debugLayoutDraftPreviewDisabled => '已退出布局草稿预览';
+
+  @override
+  String get debugLayoutDraftPreviewEnabled => '已开启布局草稿预览';
+
+  @override
+  String get debugLayoutDraftPreviewEmpty => '当前服务端暂无可用的 layout_draft 草稿';
 }

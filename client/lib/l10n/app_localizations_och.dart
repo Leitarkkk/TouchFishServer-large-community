@@ -6788,4 +6788,90 @@ class AppLocalizationsOch extends AppLocalizations {
 
   @override
   String get layoutCommunityPulseEmpty => '社羣動態之數尚未接入';
+
+  @override
+  String get communityInsecureHttpWarning => '此社羣用未加密之明文 HTTP，且未固公鑰，莫能核驗伺服器公鑰之變。宜改用 HTTPS，或以社羣碼、手錄 RSA 公鑰定之。';
+
+  @override
+  String get communityInsecureHttpBadge => '明文 HTTP（未固公鑰）';
+
+  @override
+  String get communitySelectTitle => '擇社羣';
+
+  @override
+  String get communitySelectSubtitle => '先擇所接社羣；登入既成，方載其自定主題、佈局、圖示與背景。';
+
+  @override
+  String get communitySelectEmpty => '尚未增設社羣，請點右上「社羣碼」或「增伺服器」。';
+
+  @override
+  String get communityMoreOptions => '更多選項';
+
+  @override
+  String get communitySwitchTooltip => '切換社羣';
+
+  @override
+  String get layoutDisplayModeTooltip => '顯示模式';
+
+  @override
+  String get layoutDisplayModeHeader => '顯示模式（依社羣本地留存）';
+
+  @override
+  String get layoutDisplayModeAuto => '自動（默認）';
+
+  @override
+  String get layoutDisplayModeCompat => '常以兼容模式啓之';
+
+  @override
+  String get layoutDisplayModeSite => '常以站點佈局啓之';
+
+  @override
+  String get layoutDisplayModeAutoShort => '自動';
+
+  @override
+  String get layoutDisplayModeCompatShort => '兼容模式';
+
+  @override
+  String get layoutDisplayModeSiteShort => '站點佈局';
+
+  @override
+  String get layoutCompatDialogTitle => '察得佈局顯示異常';
+
+  @override
+  String get layoutCompatRememberChoice => '誌此社羣之擇';
+
+  @override
+  String get layoutCompatKeepAsIs => '維持原狀';
+
+  @override
+  String get layoutCompatOpenInCompat => '以兼容模式啓之';
+
+  @override
+  String layoutDraftPreviewIssues(int count, String detail) {
+    return '草稿預覽中 · 察得 $count 處異常（$detail）';
+  }
+
+  @override
+  String get layoutDraftPreviewOk => '草稿預覽中 · 兼容核驗已過';
+
+  @override
+  String get layoutDraftPreviewExit => '退出預覽';
+
+  @override
+  String get debugLayoutDraftPreviewTitle => '佈局草稿預覽（layout_draft）';
+
+  @override
+  String get debugLayoutDraftPreviewOnSubtitle => '方預覽伺服器未發佈之草稿，右上示兼容核驗診斷。';
+
+  @override
+  String get debugLayoutDraftPreviewOffSubtitle => '唯 root 可用：取伺服器 layout_draft 而暫覽其貌。';
+
+  @override
+  String get debugLayoutDraftPreviewDisabled => '已退佈局草稿預覽';
+
+  @override
+  String get debugLayoutDraftPreviewEnabled => '已啓佈局草稿預覽';
+
+  @override
+  String get debugLayoutDraftPreviewEmpty => '此伺服器暫無可用之 layout_draft 草稿';
 }

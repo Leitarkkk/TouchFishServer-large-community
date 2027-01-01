@@ -105,9 +105,9 @@ class _CommunitiesState extends State<CommunityListPanel> {
   }
 
   String _modeLabel(TfCommunityDisplayMode mode) => switch (mode) {
-    TfCommunityDisplayMode.compat => '兼容模式',
-    TfCommunityDisplayMode.site => '站点布局',
-    TfCommunityDisplayMode.auto => '自动',
+    TfCommunityDisplayMode.compat => l10n.layoutDisplayModeCompatShort,
+    TfCommunityDisplayMode.site => l10n.layoutDisplayModeSiteShort,
+    TfCommunityDisplayMode.auto => l10n.layoutDisplayModeAutoShort,
   };
 
   Future<void> _run(Future<void> Function() task, {bool lookup = false}) async {
@@ -288,7 +288,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
               children: [
                 Expanded(
                   child: Text(
-                    widget.embedded ? '选择社区' : l10n.communityTitle,
+                    widget.embedded ? l10n.communitySelectTitle : l10n.communityTitle,
                     style: theme.textTheme.headlineSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -310,7 +310,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
             if (widget.embedded) ...[
               const SizedBox(height: TFSpace.xs),
               Text(
-                '先选择要连接的社区，登录成功后才会加载该社区的自定义主题、布局、图标与背景。',
+                l10n.communitySelectSubtitle,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -340,7 +340,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
                       ),
                       const SizedBox(height: TFSpace.sm),
                       Text(
-                        '尚未添加任何社区，请点击右上角「社区码」或「添加服务器」。',
+                        l10n.communitySelectEmpty,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -454,12 +454,16 @@ class _CommunitiesState extends State<CommunityListPanel> {
                     Text(
                       item.locked
                           ? '${item.key} · ${l10n.communityLocked}'
+                          : (!item.server.useHttps && item.publicKey == null)
+                          ? '${item.key} · ${l10n.communityInsecureHttpBadge}'
                           : item.key,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: item.locked
                             ? scheme.error
+                            : (!item.server.useHttps && item.publicKey == null)
+                            ? scheme.tertiary
                             : scheme.onSurfaceVariant,
                       ),
                     ),
@@ -467,7 +471,7 @@ class _CommunitiesState extends State<CommunityListPanel> {
                 ),
               ),
               PopupMenuButton<String>(
-                tooltip: '更多选项',
+                tooltip: l10n.communityMoreOptions,
                 icon: const Icon(Icons.more_vert),
                 onSelected: (action) {
                   switch (action) {
@@ -501,25 +505,28 @@ class _CommunitiesState extends State<CommunityListPanel> {
                   }
                 },
                 itemBuilder: (_) => [
-                  const PopupMenuItem<String>(
+                  PopupMenuItem<String>(
                     enabled: false,
                     height: 28,
-                    child: Text('显示模式（按社区本地保存）', style: TextStyle(fontSize: 11)),
+                    child: Text(
+                      l10n.layoutDisplayModeHeader,
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ),
                   CheckedPopupMenuItem<String>(
                     value: 'mode_auto',
                     checked: mode == TfCommunityDisplayMode.auto,
-                    child: const Text('自动（默认）'),
+                    child: Text(l10n.layoutDisplayModeAuto),
                   ),
                   CheckedPopupMenuItem<String>(
                     value: 'mode_compat',
                     checked: mode == TfCommunityDisplayMode.compat,
-                    child: const Text('始终使用兼容模式'),
+                    child: Text(l10n.layoutDisplayModeCompat),
                   ),
                   CheckedPopupMenuItem<String>(
                     value: 'mode_site',
                     checked: mode == TfCommunityDisplayMode.site,
-                    child: const Text('始终使用站点布局'),
+                    child: Text(l10n.layoutDisplayModeSite),
                   ),
                   const PopupMenuDivider(),
                   PopupMenuItem<String>(
@@ -568,7 +575,27 @@ class _DirectFormState extends State<_DirectForm> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _pem.addListener(_onSecurityInputsChanged);
+    _address.addListener(_onSecurityInputsChanged);
+  }
+
+  void _onSecurityInputsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _isUnpinnedPlainHttp {
+    final addr = _address.text.trim().toLowerCase();
+    final usesHttp = addr.startsWith('http://') ||
+        (!addr.startsWith('https://') && !_https);
+    return usesHttp && _pem.text.trim().isEmpty;
+  }
+
+  @override
   void dispose() {
+    _pem.removeListener(_onSecurityInputsChanged);
+    _address.removeListener(_onSecurityInputsChanged);
     for (final input in [_name, _address, _apiPort, _tcpPort, _pem]) {
       input.dispose();
     }
@@ -682,6 +709,42 @@ class _DirectFormState extends State<_DirectForm> {
             value: _wss,
             onChanged: (value) => setState(() => _wss = value),
           ),
+          if (_isUnpinnedPlainHttp)
+            Container(
+              padding: const EdgeInsets.all(TFSpace.sm),
+              decoration: BoxDecoration(
+                color: Theme.of(
+                  context,
+                ).colorScheme.tertiaryContainer.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(TFRadius.sm),
+                border: Border.all(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.tertiary.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.onTertiaryContainer,
+                  ),
+                  const SizedBox(width: TFSpace.xs),
+                  Expanded(
+                    child: Text(
+                      l10n.communityInsecureHttpWarning,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onTertiaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           _RsaPemField(
             controller: _pem,
             onValidityChanged: (valid) => _valid = valid,

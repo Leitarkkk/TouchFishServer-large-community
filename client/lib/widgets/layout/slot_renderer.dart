@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -10,6 +11,7 @@ import '../../models/app_state.dart';
 import '../../models/layout_block_specs.dart';
 import '../../models/layout_config.dart';
 import '../../services/api/tf_api_client.dart';
+import '../../services/auth_state.dart';
 import '../../services/layout_image_loader.dart';
 import '../../theme/layout_style_mapper.dart';
 import '../../theme/tokens.dart';
@@ -186,7 +188,13 @@ class _SlotRowEntry {
 /// Grid slots flow blocks through a 12-column layout using proportional
 /// [Expanded] flex. Free-mode slots position blocks on a scaled canvas sorted
 /// by [TfLayoutBlock.z] with fixed frame heights and clipped overflow.
+const int kMaxDecodedFrameCacheEntries = 24;
+
 class TfSlotRenderer extends StatelessWidget {
+  /// Disposes and drops all decoded nine-slice frame bitmaps (e.g. on
+  /// community switch or logout).
+  static void clearFrameCache() => _TfFrameLayoutSurfaceState.clearCache();
+
   static const Set<String> _selfScrollingBlockTypes = {
     'message_panel',
     'conversation_list',
@@ -215,16 +223,31 @@ class TfSlotRenderer extends StatelessWidget {
     this.applyBlockStyle = true,
   });
 
-  @override
-  Widget build(BuildContext context) {
-    if (slot.blocks.isEmpty) return const SizedBox.shrink();
-    if (slot.mode == TfLayoutSlotMode.free) {
-      return _buildFreeCanvas(context);
-    }
-    return _buildGrid(context);
+  bool _isVisibleToCurrentUser(TfLayoutBlock block) {
+    final auth = AuthState.instance;
+    return switch (block.visibleTo) {
+      'all' => true,
+      'member' => auth.isLoggedIn,
+      'admin' => auth.isAdmin,
+      'root' => auth.currentUser?.isRoot == true,
+      _ => false,
+    };
   }
 
-  Widget _buildFreeCanvas(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
+    final visibleBlocks = slot.blocks.where(_isVisibleToCurrentUser).toList();
+    if (visibleBlocks.isEmpty) return const SizedBox.shrink();
+    if (slot.mode == TfLayoutSlotMode.free) {
+      return _buildFreeCanvas(context, visibleBlocks);
+    }
+    return _buildGrid(context, visibleBlocks);
+  }
+
+  Widget _buildFreeCanvas(
+    BuildContext context,
+    List<TfLayoutBlock> visibleBlocks,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final designWidth = slot.designWidth > 0
@@ -238,8 +261,8 @@ class TfSlotRenderer extends StatelessWidget {
         final maxCanvasHeight = kLayoutMaxFreeCanvasHeight * scale;
 
         final indexed = <({int index, TfLayoutBlock block})>[
-          for (var i = 0; i < slot.blocks.length; i++)
-            (index: i, block: slot.blocks[i]),
+          for (var i = 0; i < visibleBlocks.length; i++)
+            (index: i, block: visibleBlocks[i]),
         ];
         indexed.sort((a, b) {
           final cmp = a.block.z.compareTo(b.block.z);
@@ -318,7 +341,7 @@ class TfSlotRenderer extends StatelessWidget {
     );
   }
 
-  Widget _buildGrid(BuildContext context) {
+  Widget _buildGrid(BuildContext context, List<TfLayoutBlock> visibleBlocks) {
     final rows = <Widget>[];
     var current = <_SlotRowEntry>[];
     var used = 0;
@@ -342,7 +365,7 @@ class TfSlotRenderer extends StatelessWidget {
       used = 0;
     }
 
-    for (final block in slot.blocks) {
+    for (final block in visibleBlocks) {
       final span = size == TfLayoutSize.compact ? 12 : block.span.clamp(1, 12);
       if (used + span > 12) flushRow();
       current.add(
@@ -401,13 +424,13 @@ class TfSlotRenderer extends StatelessWidget {
       builder: (ctx) => TfLayoutBlockRegistry.build(ctx, block, scope),
     );
 
+    final styledChild = (applyBlockStyle && _hasBlockStyleOverride(block))
+        ? _buildDefaultWrapper(context, block, child)
+        : child;
     if (blockWrapper != null) {
-      return blockWrapper!(context, block, child);
+      return blockWrapper!(context, block, styledChild);
     }
-    if (applyBlockStyle && _hasBlockStyleOverride(block)) {
-      return _buildDefaultWrapper(context, block, child);
-    }
-    return child;
+    return styledChild;
   }
 
   bool _hasBlockStyleOverride(TfLayoutBlock block) {
@@ -484,8 +507,33 @@ class _TfFrameLayoutSurface extends StatefulWidget {
 }
 
 class _TfFrameLayoutSurfaceState extends State<_TfFrameLayoutSurface> {
-  static final Map<String, _DecodedFrameImage> _decodedCache =
-      <String, _DecodedFrameImage>{};
+  static final LinkedHashMap<String, _DecodedFrameImage> _decodedCache =
+      LinkedHashMap<String, _DecodedFrameImage>();
+
+  static void clearCache() {
+    for (final entry in _decodedCache.values) {
+      entry.image.dispose();
+    }
+    _decodedCache.clear();
+  }
+
+  static _DecodedFrameImage? _cacheGet(String key) {
+    final value = _decodedCache.remove(key);
+    if (value != null) _decodedCache[key] = value;
+    return value;
+  }
+
+  static void _cachePut(String key, _DecodedFrameImage entry) {
+    final existing = _decodedCache.remove(key);
+    if (existing != null && !identical(existing.image, entry.image)) {
+      existing.image.dispose();
+    }
+    _decodedCache[key] = entry;
+    while (_decodedCache.length > kMaxDecodedFrameCacheEntries) {
+      final evicted = _decodedCache.remove(_decodedCache.keys.first);
+      evicted?.image.dispose();
+    }
+  }
 
   _DecodedFrameImage? _decoded;
   bool _failed = false;
@@ -523,7 +571,7 @@ class _TfFrameLayoutSurfaceState extends State<_TfFrameLayoutSurface> {
         }
       }
       final cacheKey = '${baseUrl ?? ''}|$rawUrl';
-      final cached = _decodedCache[cacheKey];
+      final cached = _cacheGet(cacheKey);
       if (cached != null) {
         if (mounted && gen == _generation) {
           setState(() {
@@ -555,7 +603,7 @@ class _TfFrameLayoutSurfaceState extends State<_TfFrameLayoutSurface> {
         image: image,
         size: Size(image.width.toDouble(), image.height.toDouble()),
       );
-      _decodedCache[cacheKey] = entry;
+      _cachePut(cacheKey, entry);
       setState(() {
         _decoded = entry;
         _failed = false;

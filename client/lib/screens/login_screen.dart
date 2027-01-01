@@ -747,7 +747,7 @@ class _LoginScreenState extends State<_LoginForm> {
         leading: IconButton(
           onPressed: () => context.go(AppRoutes.communities),
           icon: const Icon(Icons.arrow_back),
-          tooltip: '切换社区',
+          tooltip: AppLocalizations.of(context)!.communitySwitchTooltip,
         ),
         title: ListenableBuilder(
           listenable: ServerBrandingService.instance,
@@ -799,6 +799,48 @@ class _LoginScreenState extends State<_LoginForm> {
                           );
                         },
                       ),
+                      if (_community != null &&
+                          !_community.server.useHttps &&
+                          _community.publicKey == null) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: colorScheme.tertiaryContainer.withValues(
+                              alpha: 0.75,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: colorScheme.tertiary.withValues(
+                                alpha: 0.5,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: colorScheme.onTertiaryContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  AppLocalizations.of(
+                                    context,
+                                  )!.communityInsecureHttpWarning,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: colorScheme.onTertiaryContainer,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 24),
 
                       // 自动填充：系统密码管理器（Web 端禁用 AutofillGroup 以避免隐藏 form 干扰输入与输入法）

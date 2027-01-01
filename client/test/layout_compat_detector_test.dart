@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:touchfish_client/l10n/app_localizations.dart';
 import 'package:touchfish_client/models/layout_config.dart';
 import 'package:touchfish_client/services/layout_compat_service.dart';
 import 'package:touchfish_client/widgets/layout/layout_compat_guard.dart';
@@ -291,6 +292,9 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: TfLayoutCompatGuard(
                 communityKeyOverride: site,
@@ -326,6 +330,9 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: TfLayoutCompatGuard(
                 communityKeyOverride: site,
@@ -360,6 +367,9 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: TfLayoutCompatGuard(
                 communityKeyOverride: site,
@@ -388,7 +398,10 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: TfLayoutCompatGuard(
               communityKeyOverride: 'https://guard-ok.example:443',
