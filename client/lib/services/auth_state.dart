@@ -6,6 +6,9 @@ import '../models/user_profile.dart';
 import '../utils/talker.dart';
 import 'api/tf_api_client.dart';
 import 'community_service.dart';
+import '../widgets/layout/slot_renderer.dart';
+import '../widgets/layout/tf_layout_icon.dart';
+import 'layout_image_loader.dart';
 import 'local_message_store.dart';
 import 'multi_instance_guard.dart';
 import 'secure_credentials.dart';
@@ -1009,6 +1012,9 @@ class AuthState extends ChangeNotifier {
     TfApiClient.instance.setAuthContext(token: null, legacyMode: true);
     _notifySessionChanged();
     LocalMessageStore.instance.clearScope();
+    LayoutImageLoader.instance.clearCache();
+    TfLayoutIcon.clearCache();
+    TfSlotRenderer.clearFrameCache();
     // 释放多开
     await MultiInstanceGuard.instance.release();
     if (!forget) return;

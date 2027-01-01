@@ -40,7 +40,19 @@ class ChatListWidget extends StatelessWidget {
   /// 展示骨架屏，
   final bool isLoading;
 
-  const ChatListWidget({super.key, this.chatRooms, this.isLoading = false});
+  /// 列表样式变体：`comfortable`（默认）/ `compact` / `card`
+  final String variant;
+
+  /// 可选顶部 Sliver，插入到单滚动视图 [CustomScrollView] 最上方
+  final Widget? headerSliver;
+
+  const ChatListWidget({
+    super.key,
+    this.chatRooms,
+    this.isLoading = false,
+    this.variant = 'comfortable',
+    this.headerSliver,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +60,12 @@ class ChatListWidget extends StatelessWidget {
     if (rooms != null) {
       return ensureProviderScope(
         context,
-        _ChatListContent(chatRooms: rooms, isLoading: isLoading),
+        _ChatListContent(
+          chatRooms: rooms,
+          isLoading: isLoading,
+          variant: variant,
+          headerSliver: headerSliver,
+        ),
       );
     }
     return ListenableBuilder(
@@ -58,6 +75,8 @@ class ChatListWidget extends StatelessWidget {
         _ChatListContent(
           chatRooms: ChatDataService.instance.rooms,
           isLoading: ChatDataService.instance.isLoading,
+          variant: variant,
+          headerSliver: headerSliver,
         ),
       ),
     );
@@ -67,12 +86,40 @@ class ChatListWidget extends StatelessWidget {
 class _ChatListContent extends ConsumerWidget {
   final List<ChatRoom> chatRooms;
   final bool isLoading;
+  final String variant;
+  final Widget? headerSliver;
 
-  const _ChatListContent({required this.chatRooms, this.isLoading = false});
+  const _ChatListContent({
+    required this.chatRooms,
+    this.isLoading = false,
+    this.variant = 'comfortable',
+    this.headerSliver,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (chatRooms.isEmpty) {
+      if (headerSliver != null) {
+        return CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            headerSliver!,
+            if (isLoading)
+              const SliverFillRemaining(
+                hasScrollBody: true,
+                child: ListSkeleton(),
+              )
+            else
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                  icon: Icons.chat_bubble_outline,
+                  title: AppLocalizations.of(context)!.chatListEmpty,
+                ),
+              ),
+          ],
+        );
+      }
       if (isLoading) return const ListSkeleton();
       return ScrollableFill(
         child: EmptyState(
@@ -85,22 +132,53 @@ class _ChatListContent extends ConsumerWidget {
     final unpinnedRooms = chatRooms.where((room) => !room.isPinned).toList();
     final selectedRoomId = _selectedRoomIdFromRoute(context);
 
-    //  CustomScrollView + SliverList.builder 主列表按需构建
+    //  CustomScrollView + SliverPrototypeExtentList.builder 主列表按需构建并支持 O(1) 跳转
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        ?headerSliver,
         if (pinnedRooms.isNotEmpty)
           SliverToBoxAdapter(
             child: _buildPinnedSection(context, pinnedRooms, selectedRoomId),
           ),
-        SliverList.builder(
+        SliverPrototypeExtentList.builder(
+          prototypeItem: _buildTilePrototype(context),
           itemCount: unpinnedRooms.length,
           itemBuilder: (context, index) => _ChatRoomTile(
             room: unpinnedRooms[index],
             isSelected: unpinnedRooms[index].id == selectedRoomId,
+            variant: variant,
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildTilePrototype(BuildContext context) {
+    final isCompact = variant == 'compact';
+    final isCard = variant == 'card';
+    final avatarRadius = isCompact ? 16.0 : 20.0;
+    final tile = ListTile(
+      dense: isCompact ? true : null,
+      visualDensity: isCompact ? VisualDensity.compact : null,
+      contentPadding: isCompact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 2)
+          : null,
+      leading: CircleAvatar(radius: avatarRadius),
+      title: const Text('A', maxLines: 1),
+      subtitle: const Text('A', maxLines: 1),
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [Text('00:00', style: Theme.of(context).textTheme.bodySmall)],
+      ),
+    );
+    if (!isCard) return tile;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: TFSpace.sm, vertical: 4),
+      elevation: 0,
+      shape: const RoundedRectangleBorder(borderRadius: TFRadius.mdRadius),
+      child: tile,
     );
   }
 
@@ -155,6 +233,7 @@ class _ChatListContent extends ConsumerWidget {
               (room) => _ChatRoomTile(
                 room: room,
                 isSelected: room.id == selectedRoomId,
+                variant: variant,
               ),
             )
             .toList(),
@@ -169,7 +248,14 @@ class _ChatRoomTile extends ConsumerStatefulWidget {
   /// 双栏布局下该会话是否正在右栏打开
   final bool isSelected;
 
-  const _ChatRoomTile({required this.room, this.isSelected = false});
+  /// 样式变体：`comfortable` / `compact` / `card`
+  final String variant;
+
+  const _ChatRoomTile({
+    required this.room,
+    this.isSelected = false,
+    this.variant = 'comfortable',
+  });
 
   @override
   ConsumerState<_ChatRoomTile> createState() => _ChatRoomTileState();
@@ -191,12 +277,20 @@ class _ChatRoomTileState extends ConsumerState<_ChatRoomTile> {
     final preview = room.lastMessage == null
         ? ''
         : roomPreviewText(room, l10n).trim();
+    final isCompact = widget.variant == 'compact';
+    final isCard = widget.variant == 'card';
+    final avatarRadius = isCompact ? 16.0 : 20.0;
 
     final listTile = ListTile(
+      dense: isCompact ? true : null,
+      visualDensity: isCompact ? VisualDensity.compact : null,
+      contentPadding: isCompact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 2)
+          : null,
       leading: Badge.count(
         count: unread,
         isLabelVisible: unread > 0,
-        child: _buildAvatar(context, room),
+        child: _buildAvatar(context, room, radius: avatarRadius),
       ),
       // 选中态
       selected: widget.isSelected,
@@ -241,7 +335,7 @@ class _ChatRoomTileState extends ConsumerState<_ChatRoomTile> {
       },
     );
 
-    return GestureDetector(
+    final interactive = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapDown: (details) => _menuPosition = details.globalPosition,
       onSecondaryTap: () => _showContextMenu(context),
@@ -251,6 +345,22 @@ class _ChatRoomTileState extends ConsumerState<_ChatRoomTile> {
       },
       child: listTile,
     );
+
+    if (isCard) {
+      return Card(
+        margin: const EdgeInsets.symmetric(horizontal: TFSpace.sm, vertical: 4),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: TFRadius.mdRadius,
+          side: BorderSide(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        child: interactive,
+      );
+    }
+
+    return interactive;
   }
 
   void _showContextMenu(BuildContext context) {
@@ -340,23 +450,26 @@ class _ChatRoomTileState extends ConsumerState<_ChatRoomTile> {
     }
   }
 
-  Widget _buildAvatar(BuildContext context, ChatRoom room) {
+  Widget _buildAvatar(BuildContext context, ChatRoom room, {double radius = 20}) {
     final colorScheme = Theme.of(context).colorScheme;
+    final avatarSize = radius * 2;
 
     final avatar = CircleAvatar(
+      radius: radius,
       backgroundColor: colorScheme.primaryContainer,
       backgroundImage: room.avatar != null
           ? resizedImageProvider(
               NetworkImage(room.avatar!),
               MediaQuery.of(context).devicePixelRatio,
-              width: 40,
-              height: 40,
+              width: avatarSize,
+              height: avatarSize,
             )
           : null,
       child: room.avatar == null
           ? Icon(
               room.type == ChatType.direct ? Icons.person : Icons.group,
               color: colorScheme.onPrimaryContainer,
+              size: radius <= 16 ? 18 : null,
             )
           : null,
     );
@@ -364,7 +477,7 @@ class _ChatRoomTileState extends ConsumerState<_ChatRoomTile> {
     // 仅私聊展示对方在线点；群聊无单一 uid。
     if (room.type != ChatType.direct) return avatar;
     final peerUid = int.tryParse(room.id.replaceFirst('U', ''));
-    return OnlineAvatarBadge(uid: peerUid, radius: 20, child: avatar);
+    return OnlineAvatarBadge(uid: peerUid, radius: radius, child: avatar);
   }
 }
 

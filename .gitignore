@@ -1,6 +1,8 @@
 # TouchFish config file
 
 res/*
+!res/frames/
+!res/frames/*.png
 /*.json
 *.db
 *.pem

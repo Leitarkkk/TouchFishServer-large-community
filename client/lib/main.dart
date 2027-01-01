@@ -20,15 +20,19 @@ import 'models/app_state.dart';
 import 'models/settings_service.dart';
 import 'routes/app_routes.dart';
 import 'theme/app_theme.dart';
+import 'theme/background_resolver.dart';
 import 'theme/seed_paper.dart';
+import 'theme/server_background_image.dart';
 import 'theme/theme_mapper.dart';
+import 'services/layout_compat_service.dart';
+import 'services/layout_config_service.dart';
 import 'services/theme_config_service.dart';
+import 'widgets/layout/layout_block_install.dart';
 import 'services/auth_state.dart';
 import 'services/community_inbox.dart';
 import 'services/community_service.dart';
 import 'services/font_loader_service.dart';
 import 'services/api/tf_api_client.dart';
-import 'services/rsa_key_trust_service.dart';
 import 'services/app_foreground_service.dart';
 import 'services/app_notification_service.dart';
 import 'services/chat_data_service.dart';
@@ -57,7 +61,6 @@ import 'services/snackbar_service.dart';
 import 'services/file_cache_service.dart';
 import 'utils/talker.dart';
 import 'widgets/app_alert_dialog.dart';
-import 'widgets/rsa_key_prompts.dart';
 import 'widgets/app_virtual_keyboard.dart';
 import 'widgets/notification_overlay.dart';
 import 'widgets/security_notice_banners.dart';
@@ -142,7 +145,9 @@ Future<void> main() async {
 
     final startupRecovery = await _performStartupRecovery(isDesktop: isDesktop);
     await SettingsService.instance.init();
+    registerAllLayoutBlocks();
     await CommunityService.instance.init();
+    await LayoutCompatService.instance.init();
     await SecurityNoticeService.instance.init();
     // 重新加载已配置的字体，避免重启后回退到系统默认字体。
     final configuredFont = AppState.instance.fontFamily;
@@ -237,6 +242,14 @@ Future<void> main() async {
     // 主引擎这边只把 P2P 操作转发过去，所以启动时先把工厂挂上。
     CallWindowService.instance.bind(peerFactory: RemoteRtcPeer.create);
 
+    // Before login (community picker / login screen), always render the neutral
+    // built-in TouchFish theme and layout instead of leaking a server's theme.
+    if (!hasSavedSession) {
+      ThemeConfigService.instance.clearToBuiltIn();
+      LayoutConfigService.instance.clearToBuiltIn();
+      LayoutCompatService.instance.clearSessionOverrides();
+    }
+
     runApp(
       ProviderScope(
         child: TouchFishApp(
@@ -248,8 +261,10 @@ Future<void> main() async {
       ),
     );
 
-    // 缓存优先渲染后，在后台拉取最新主题（302/304/失败都不影响启动）。
-    unawaited(ThemeConfigService.instance.refresh());
+    if (hasSavedSession) {
+      unawaited(ThemeConfigService.instance.refresh());
+      unawaited(LayoutConfigService.instance.refresh());
+    }
 
     if (kIsWeb) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -490,6 +505,7 @@ class _TouchFishAppState extends State<TouchFishApp>
     _appState,
     AuthState.instance.sessionListenable,
     ThemeConfigService.instance,
+    LayoutConfigService.instance,
   ]);
   late final _router = AppRoutes.createRouter(
     isFirstLaunch: widget.isFirstLaunch,
@@ -500,8 +516,6 @@ class _TouchFishAppState extends State<TouchFishApp>
   bool _didShowDeprecationNotice = false;
   bool _sessionEndDialogScheduled = false;
   late bool _wasLoggedIn;
-  RsaKeyCheckResult? _pendingRestoreKeyCheck;
-
   @override
   void initState() {
     super.initState();
@@ -689,9 +703,15 @@ class _TouchFishAppState extends State<TouchFishApp>
 
     if (isLoggedIn) {
       _sessionEndDialogScheduled = false;
+      // Load the community's custom theme & layout only after authentication.
+      unawaited(ThemeConfigService.instance.refresh());
+      unawaited(LayoutConfigService.instance.refresh());
       if (CommunityService.instance.switching) _router.go(AppRoutes.main);
       _startNotificationPollingIfLoggedIn();
     } else {
+      ThemeConfigService.instance.clearToBuiltIn();
+      LayoutConfigService.instance.clearToBuiltIn();
+      LayoutCompatService.instance.clearSessionOverrides();
       NotificationService.instance.stopPolling();
       ForumPendingService.instance.stopWatching();
       AppNotificationService.instance.clear();
@@ -748,101 +768,7 @@ class _TouchFishAppState extends State<TouchFishApp>
 
     _didStartSavedSessionRestore = true;
 
-    final navigatorContext = _router.routerDelegate.navigatorKey.currentContext;
-    if (navigatorContext == null || !navigatorContext.mounted) {
-      await AuthState.instance.restoreSavedSession();
-      return;
-    }
-
-    // RSA 密钥变更时先让用户决策，避免用旧密钥登录失败后无法提示。
-    final community = CommunityService.instance.active;
-    final canRestore = await _verifyRsaKeyForSessionRestore(navigatorContext);
-    if (community != CommunityService.instance.active) return;
-    if (!canRestore) {
-      AuthState.instance.markSavedSessionRestoreSkipped();
-      return;
-    }
-
-    final restored = await AuthState.instance.restoreSavedSession();
-    if (!restored || !mounted || !navigatorContext.mounted ||
-        community != CommunityService.instance.active) {
-      return;
-    }
-
-    _maybePromptFirstConnectAfterRestore(navigatorContext);
-  }
-
-  /// 已保存会话恢复前的 RSA 密钥校验；返回 false 表示用户选择断开。
-  Future<bool> _verifyRsaKeyForSessionRestore(BuildContext context) async {
-    // Directory/manual pins are mandatory in TfApiClient. Never offer a
-    // one-click override from a different live /get_rsa_pub response.
-    final community = CommunityService.instance.active;
-    if (community == null || community.locked) return false;
-    if (community.publicKey != null) return true;
-    try {
-      final livePem = await TfApiClient.instance.fetchRsaPublicKeyPem();
-      if (community != CommunityService.instance.active) return false;
-      final result = await RsaKeyTrustService.instance.checkKey(livePem);
-      if (community != CommunityService.instance.active) return false;
-      result.log();
-      if (result.kind == RsaKeyCheckKind.changed) {
-        if (!context.mounted) return false;
-        final replaced = await promptRsaKeyChanged(
-          context,
-          newSha: result.liveFingerprint!,
-          oldSha: result.savedFingerprint ?? '',
-        );
-        if (replaced && community == CommunityService.instance.active) {
-          await AuthState.instance.logout(revoke: false);
-          if (community != CommunityService.instance.active) return false;
-          await RsaKeyTrustService.instance.saveKey(result.livePem!);
-          _router.go(AppRoutes.login);
-          return false;
-        }
-        return false;
-      }
-      if (result.kind == RsaKeyCheckKind.firstTime) {
-        _pendingRestoreKeyCheck = result;
-      }
-      return true;
-    } catch (e, stackTrace) {
-      talker.warning(
-        'RSA key verification before session restore failed',
-        e,
-        stackTrace,
-      );
-      return true;
-    }
-  }
-
-  /// 恢复成功后若为首次连接，提示保存 RSA
-  void _maybePromptFirstConnectAfterRestore(BuildContext context) {
-    final community = CommunityService.instance.active;
-    final result = _pendingRestoreKeyCheck;
-    _pendingRestoreKeyCheck = null;
-    if (result == null ||
-        result.kind != RsaKeyCheckKind.firstTime ||
-        result.dismissed ||
-        result.livePem == null) {
-      return;
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || community != CommunityService.instance.active) return;
-      final choice = await promptRsaFirstConnect(
-        context,
-        sha: result.liveFingerprint!,
-      );
-      if (!mounted || community != CommunityService.instance.active) return;
-      switch (choice) {
-        case RsaFirstConnectChoice.save:
-          await RsaKeyTrustService.instance.saveKey(result.livePem!);
-        case RsaFirstConnectChoice.dontSave:
-          await RsaKeyTrustService.instance.dismissKey();
-        case RsaFirstConnectChoice.disconnect:
-          await AuthState.instance.logout();
-      }
-    });
+    await AuthState.instance.restoreSavedSession();
   }
 
   void _showStartupResetNoticeIfNeeded(BuildContext context) {
@@ -1139,11 +1065,12 @@ class _TouchFishAppState extends State<TouchFishApp>
           darkColorScheme = _applyCustomColors(darkColorScheme, customColors);
         }
         final cardOpacity = _appState.cardOpacity;
-        final backgroundImagePath = _appState.backgroundImagePath;
         final hasBackgroundImage = _appState.hasBackgroundImage;
-        final backgroundImageBlur = _appState.backgroundImageBlur;
-        final backgroundImageScale = _appState.backgroundImageScale;
-        final backgroundImageDim = _appState.backgroundImageDim;
+        final effectiveBackground = _appState.effectiveBackground;
+        final canRenderBackground =
+            effectiveBackground.source == TfBackgroundSource.localFile
+            ? !kIsWeb
+            : effectiveBackground.source == TfBackgroundSource.serverUrl;
 
         return MaterialApp.router(
           routerConfig: _router,
@@ -1196,67 +1123,68 @@ class _TouchFishAppState extends State<TouchFishApp>
                 ),
               ],
             );
-            final Widget app;
-            if (hasBackgroundImage && !kIsWeb) {
-              app = MediaQuery(
-                // copyWith 覆盖
-                data: MediaQuery.of(context).copyWith(
-                  disableAnimations:
-                      MediaQuery.disableAnimationsOf(context) ||
-                      !_appState.animationsEnabled,
-                ),
-                child: TouchFishSnackbarOverlay(
-                  child: _buildSavedSessionRestoreOverlay(
-                    context,
-                    Container(
-                      color: Theme.of(context).colorScheme.surface,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // 背景图做轻度柔化并压一层表面色
-                          Transform.scale(
-                            scale: backgroundImageScale,
-                            child: ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                sigmaX: backgroundImageBlur,
-                                sigmaY: backgroundImageBlur,
-                              ),
-                              child: Image.file(
-                                File(backgroundImagePath!),
-                                fit: BoxFit.cover,
-                                filterQuality: FilterQuality.medium,
-                                errorBuilder: (context, error, stackTrace) =>
-                                    const SizedBox.expand(),
-                              ),
-                            ),
-                          ),
-                          ColoredBox(
-                            color: Theme.of(context).colorScheme.surface
-                                .withValues(alpha: backgroundImageDim),
-                          ),
-                          contentWithTasks,
-                        ],
+            final Widget mediaChild;
+            if (hasBackgroundImage && canRenderBackground) {
+              final surface = Theme.of(context).colorScheme.surface;
+              final Widget background;
+              if (effectiveBackground.source == TfBackgroundSource.serverUrl) {
+                background = TfServerBackgroundImage(
+                  url: effectiveBackground.location,
+                  fit: effectiveBackground.fit,
+                  blurSigma: effectiveBackground.blurSigma,
+                  dimAlpha: effectiveBackground.dimAlpha,
+                  scale: effectiveBackground.scale,
+                );
+              } else {
+                // 本地背景图做轻度柔化并压一层表面色
+                background = Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Transform.scale(
+                      scale: effectiveBackground.scale,
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: effectiveBackground.blurSigma,
+                          sigmaY: effectiveBackground.blurSigma,
+                        ),
+                        child: Image.file(
+                          File(effectiveBackground.location),
+                          fit: BoxFit.cover,
+                          filterQuality: FilterQuality.medium,
+                          errorBuilder: (context, error, stackTrace) =>
+                              const SizedBox.expand(),
+                        ),
                       ),
                     ),
-                  ),
+                    ColoredBox(
+                      color: surface.withValues(
+                        alpha: effectiveBackground.dimAlpha,
+                      ),
+                    ),
+                  ],
+                );
+              }
+              mediaChild = Container(
+                color: surface,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [background, contentWithTasks],
                 ),
               );
             } else {
-              final animationsEnabled = _appState.animationsEnabled;
-              app = MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  disableAnimations:
-                      MediaQuery.disableAnimationsOf(context) ||
-                      !animationsEnabled,
-                ),
-                child: TouchFishSnackbarOverlay(
-                  child: _buildSavedSessionRestoreOverlay(
-                    context,
-                    contentWithTasks,
-                  ),
-                ),
-              );
+              mediaChild = contentWithTasks;
             }
+            final animationsEnabled = _appState.animationsEnabled;
+            final app = MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations:
+                    MediaQuery.disableAnimationsOf(context) ||
+                    !animationsEnabled,
+              ),
+              child: TouchFishSnackbarOverlay(
+                child: _buildSavedSessionRestoreOverlay(context, mediaChild),
+              ),
+            );
             // 标题栏在导航之外
             return WindowFrame(title: AppConstants.appName, child: app);
           },

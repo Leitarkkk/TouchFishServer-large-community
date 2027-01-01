@@ -4,7 +4,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/app_alert_dialog.dart';
 import '../../services/app_update_flow.dart';
+import '../../services/auth_state.dart';
 import '../../services/chat_data_service.dart';
+import '../../services/layout_config_service.dart';
 import '../../services/snackbar_service.dart';
 import './api_test_screen.dart';
 import './markdown_test_screen.dart';
@@ -200,6 +202,47 @@ class DebugOptionsScreen extends StatelessWidget {
             onTap: () => AppUpdateFlow.instance.forceUpdateFlow(context),
           ),
           const Divider(height: 1),
+          if (AuthState.instance.currentUser?.isRoot == true) ...[
+            ListenableBuilder(
+              listenable: LayoutConfigService.instance,
+              builder: (context, _) {
+                final layoutService = LayoutConfigService.instance;
+                final enabled = layoutService.draftPreviewEnabled;
+                return SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  secondary: Icon(
+                    Icons.preview_outlined,
+                    color: colorScheme.primary,
+                  ),
+                  title: Text(l10n.debugLayoutDraftPreviewTitle),
+                  subtitle: Text(
+                    enabled
+                        ? l10n.debugLayoutDraftPreviewOnSubtitle
+                        : l10n.debugLayoutDraftPreviewOffSubtitle,
+                  ),
+                  value: enabled,
+                  onChanged: (next) async {
+                    if (!next) {
+                      layoutService.disableDraftPreview();
+                      TouchFishSnackbarService.instance.show(
+                        l10n.debugLayoutDraftPreviewDisabled,
+                      );
+                      return;
+                    }
+                    final ok = await layoutService.enableDraftPreview();
+                    if (!context.mounted) return;
+                    TouchFishSnackbarService.instance.show(
+                      ok
+                          ? l10n.debugLayoutDraftPreviewEnabled
+                          : l10n.debugLayoutDraftPreviewEmpty,
+                      type: ok ? SnackbarType.info : SnackbarType.warning,
+                    );
+                  },
+                );
+              },
+            ),
+            const Divider(height: 1),
+          ],
         ],
       ),
     );

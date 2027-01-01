@@ -42,6 +42,10 @@ import 'sheet_scaffold.dart';
 import 'sticker_text_renderer.dart';
 import 'message_swipeable_wrapper.dart';
 import 'redirect_message_view.dart';
+import '../models/app_state.dart';
+import '../models/layout_config.dart';
+import '../models/message_panel_config.dart';
+import '../theme/layout_style_mapper.dart';
 import 'chat/message_bubble_shape.dart';
 
 final _stickerTestPattern = RegExp(r':[A-Za-z0-9_]+\+[A-Za-z0-9_-]+:');
@@ -453,6 +457,15 @@ class MessageBubble extends HookWidget {
   /// 列表统一展示样式
   final String? displayStyle;
 
+  /// 服务端布局下发的消息面板配置（为 null 时维持原 displayStyle 行为）
+  final TfMessagePanelConfig? panelConfig;
+
+  /// 服务端布局样式表，供 selfStyleId / otherStyleId 解析
+  final List<TfCardStyle> layoutStyles;
+
+  /// 当前会话是否为群聊
+  final bool isGroupChat;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -479,6 +492,9 @@ class MessageBubble extends HookWidget {
     this.isSelectionMode = false,
     this.onEnterSelectionMode,
     this.displayStyle,
+    this.panelConfig,
+    this.layoutStyles = const [],
+    this.isGroupChat = false,
   });
 
   @override
@@ -532,6 +548,9 @@ class MessageBubble extends HookWidget {
             ? null
             : () => latest.value.onEnterSelectionMode?.call(),
         displayStyle: displayStyle,
+        panelConfig: panelConfig,
+        layoutStyles: layoutStyles,
+        isGroupChat: isGroupChat,
       ),
       [
         message,
@@ -549,6 +568,9 @@ class MessageBubble extends HookWidget {
         galleryIndex,
         isSelectionMode,
         displayStyle,
+        panelConfig,
+        layoutStyles,
+        isGroupChat,
         onReply != null,
         onForward != null,
         onRecall != null,
@@ -654,6 +676,9 @@ class _MessageBubbleContent extends StatefulWidget {
 
   /// 消息展示样式（bubble / compact / column）
   final String? displayStyle;
+  final TfMessagePanelConfig? panelConfig;
+  final List<TfCardStyle> layoutStyles;
+  final bool isGroupChat;
 
   const _MessageBubbleContent({
     required this.message,
@@ -681,6 +706,9 @@ class _MessageBubbleContent extends StatefulWidget {
     this.isSelectionMode = false,
     this.onEnterSelectionMode,
     this.displayStyle,
+    this.panelConfig,
+    this.layoutStyles = const [],
+    this.isGroupChat = false,
   });
 
   @override
@@ -902,15 +930,29 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
       return _buildPlaceholderBubble(context);
     }
 
-    final style =
-        widget.displayStyle ??
-        SettingsService.instance.getValue<String>(
-          'messageDisplayStyle',
-          'bubble',
-        );
-    final content = style == 'compact' || style == 'column'
-        ? _buildLinearLayout(context, isCompact: style == 'compact')
-        : _buildBubbleLayout(context);
+    final panelConfig = widget.panelConfig;
+    final Widget content;
+    if (panelConfig != null) {
+      content = switch (panelConfig.variant) {
+        'flat' => _buildLinearLayout(
+          context,
+          isCompact: panelConfig.density == 'compact',
+          panelConfig: panelConfig,
+        ),
+        'cards' => _buildCardLayout(context, panelConfig),
+        _ => _buildBubbleLayout(context, panelConfig: panelConfig),
+      };
+    } else {
+      final style =
+          widget.displayStyle ??
+          SettingsService.instance.getValue<String>(
+            'messageDisplayStyle',
+            'bubble',
+          );
+      content = style == 'compact' || style == 'column'
+          ? _buildLinearLayout(context, isCompact: style == 'compact')
+          : _buildBubbleLayout(context);
+    }
     // 始终包一层（不会因为动画结束而重建子树的元素）
     return _MessageEntrance(animate: widget.animateEntrance, child: content);
   }
@@ -1034,19 +1076,129 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
     );
   }
 
-  Widget _buildBubbleLayout(BuildContext context) {
+  TfResolvedCardStyle? _resolveMessagePanelStyle(
+    BuildContext context,
+    TfMessagePanelConfig panelConfig,
+    ColorScheme colorScheme, {
+    double? defaultRadius,
+  }) {
+    final styleId = widget.message.isMe
+        ? panelConfig.selfStyleId
+        : panelConfig.otherStyleId;
+    if (styleId.isEmpty) return null;
+    final matched = widget.layoutStyles.any((s) => s.id == styleId);
+    if (!matched) return null;
+    return tfResolveCardStyle(
+      styles: widget.layoutStyles,
+      styleId: styleId,
+      defaultRadius: defaultRadius,
+      backgroundImageMode: AppState.instance.hasBackgroundImage,
+      reduceTransparency: MediaQuery.highContrastOf(context),
+      colorScheme: colorScheme,
+    );
+  }
+
+  BorderRadius _bubbleBorderRadiusFor(TfMessagePanelConfig? panelConfig) {
+    if (panelConfig == null) {
+      // 半径语义 MessageBubbleShape
+      return MessageBubbleShape.standard(
+        isOutgoing: widget.message.isMe,
+      ).borderRadius;
+    }
+    final base = switch (panelConfig.bubbleShape) {
+      'square' => 4.0,
+      'pill' => 22.0,
+      _ => 14.0,
+    };
+    if (!panelConfig.bubbleTail) {
+      return BorderRadius.circular(base);
+    }
+    final tail = panelConfig.bubbleShape == 'pill' ? 6.0 : 4.0;
+    final normal = Radius.circular(base);
+    final small = Radius.circular(tail);
+    return widget.message.isMe
+        ? BorderRadius.only(
+            topLeft: normal,
+            topRight: normal,
+            bottomLeft: normal,
+            bottomRight: small,
+          )
+        : BorderRadius.only(
+            topLeft: normal,
+            topRight: normal,
+            bottomLeft: small,
+            bottomRight: normal,
+          );
+  }
+
+  Widget _buildBubbleLayout(
+    BuildContext context, {
+    TfMessagePanelConfig? panelConfig,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
     final textColor = widget.message.isMe
         ? colorScheme.onPrimaryContainer
         : colorScheme.onSurfaceVariant;
-    final containerColor = widget.message.isMe
+    final defaultContainerColor = widget.message.isMe
         ? Color.alphaBlend(
             colorScheme.primaryContainer.withValues(alpha: 0.5),
             colorScheme.surface,
           )
         : colorScheme.surfaceContainer;
+    final resolvedStyle = panelConfig == null
+        ? null
+        : _resolveMessagePanelStyle(context, panelConfig, colorScheme);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final hasBgImage = AppState.instance.hasBackgroundImage;
+    Color containerColor = defaultContainerColor;
+    if (resolvedStyle?.backgroundColor != null) {
+      containerColor = resolvedStyle!.backgroundColor!.withValues(
+        alpha: resolvedStyle.opacity,
+      );
+    } else if (panelConfig != null) {
+      if (highContrast) {
+        containerColor = defaultContainerColor.withValues(alpha: 1.0);
+      } else if (hasBgImage && containerColor.a > kLayoutBackgroundImageMaxOpacity) {
+        containerColor = containerColor.withValues(
+          alpha: kLayoutBackgroundImageMaxOpacity,
+        );
+      }
+    }
+    final outerVerticalPadding = switch (panelConfig?.density) {
+      'compact' => 2.0,
+      'comfortable' => 8.0,
+      _ => 5.0,
+    };
+    final bubbleHorizontalPadding = switch (panelConfig?.density) {
+      'compact' => 8.0,
+      'comfortable' => 14.0,
+      _ => 10.0,
+    };
+    final bubbleVerticalPadding = switch (panelConfig?.density) {
+      'compact' => 4.0,
+      'comfortable' => 9.0,
+      _ => 6.0,
+    };
+    final reserveAvatarSlot = panelConfig == null
+        ? true
+        : (panelConfig.showAvatars == 'always' ||
+              (panelConfig.showAvatars == 'group_only' && widget.isGroupChat));
+    final headerIndent = (widget.message.isMe || !reserveAvatarSlot)
+        ? 0.0
+        : 40.0;
+    final showIncomingName =
+        !widget.message.isMe &&
+        widget.showAvatar &&
+        (panelConfig?.showNames ?? true);
+    final bubbleBorder =
+        resolvedStyle?.border ??
+        (widget.message.mentionsMe
+            ? Border.all(color: colorScheme.tertiary)
+            : null);
+    final bubbleShadows = resolvedStyle?.shadows ?? const <BoxShadow>[];
+
     final senderUid = widget.message.senderUid;
     final senderName = widget.message.senderName?.trim().isNotEmpty == true
         ? widget.message.senderName!
@@ -1068,9 +1220,9 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
       child: Material(
         color: Colors.transparent,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
+          padding: EdgeInsets.symmetric(
             horizontal: TFSpace.md,
-            vertical: 5,
+            vertical: outerVerticalPadding,
           ),
           child: Stack(
             children: [
@@ -1096,7 +1248,7 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                         if (widget.isPinned)
                           Padding(
                             padding: EdgeInsets.only(
-                              left: widget.message.isMe ? 0 : 40,
+                              left: headerIndent,
                               bottom: 2,
                             ),
                             child: Row(
@@ -1121,7 +1273,7 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                         if (widget.isEssence && widget.essenceEnabled)
                           Padding(
                             padding: EdgeInsets.only(
-                              left: widget.message.isMe ? 0 : 40,
+                              left: headerIndent,
                               bottom: 2,
                             ),
                             child: Row(
@@ -1143,9 +1295,12 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                               ],
                             ),
                           ),
-                        if (!widget.message.isMe && widget.showAvatar)
+                        if (showIncomingName)
                           Padding(
-                            padding: const EdgeInsets.only(left: 40, bottom: 4),
+                            padding: EdgeInsets.only(
+                              left: headerIndent,
+                              bottom: 4,
+                            ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -1179,7 +1334,7 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                                 : MainAxisAlignment.start,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (!widget.message.isMe) ...[
+                              if (!widget.message.isMe && reserveAvatarSlot) ...[
                                 widget.showAvatar
                                     ? _buildAvatar(colorScheme, senderAvatar)
                                     : const SizedBox(width: 32),
@@ -1195,20 +1350,17 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                                         key: _bubbleKey,
                                         decoration: BoxDecoration(
                                           color: containerColor,
-                                          // 半径语义 MessageBubbleShape
-                                          borderRadius:
-                                              MessageBubbleShape.standard(
-                                                isOutgoing: widget.message.isMe,
-                                              ).borderRadius,
-                                          border: widget.message.mentionsMe
-                                              ? Border.all(
-                                                  color: colorScheme.tertiary,
-                                                )
-                                              : null,
+                                          borderRadius: _bubbleBorderRadiusFor(
+                                            panelConfig,
+                                          ),
+                                          border: bubbleBorder,
+                                          boxShadow: bubbleShadows.isEmpty
+                                              ? null
+                                              : bubbleShadows,
                                         ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 6,
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: bubbleHorizontalPadding,
+                                          vertical: bubbleVerticalPadding,
                                         ),
                                         child: _buildMessageContent(
                                           context,
@@ -1322,12 +1474,28 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
     ).toColor();
   }
 
-  Widget _buildLinearLayout(BuildContext context, {required bool isCompact}) {
+  Widget _buildLinearLayout(
+    BuildContext context, {
+    required bool isCompact,
+    TfMessagePanelConfig? panelConfig,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final l10n = AppLocalizations.of(context)!;
     final mine = _linearMine;
     final showHeader = widget.showAvatar;
+    final showAvatarColumn = panelConfig == null
+        ? !isCompact
+        : (panelConfig.showAvatars == 'always' ||
+              (panelConfig.showAvatars == 'group_only' && widget.isGroupChat));
+    final showSenderName = panelConfig?.showNames ?? true;
+    final verticalPadding = panelConfig == null
+        ? (isCompact ? 1.0 : 3.0)
+        : switch (panelConfig.density) {
+            'compact' => 1.0,
+            'comfortable' => 6.0,
+            _ => 3.0,
+          };
     final textColor = mine
         ? colorScheme.onPrimaryContainer
         : colorScheme.onSurface;
@@ -1364,7 +1532,7 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: 12,
-            vertical: isCompact ? 1 : 3,
+            vertical: verticalPadding,
           ),
           child: Stack(
             children: [
@@ -1386,7 +1554,7 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                           ? CrossAxisAlignment.end
                           : CrossAxisAlignment.start,
                       children: [
-                        if (!isCompact)
+                        if (showAvatarColumn)
                           showHeader
                               ? Padding(
                                   padding: const EdgeInsets.only(right: 8),
@@ -1418,18 +1586,20 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
                                         CrossAxisAlignment.baseline,
                                     textBaseline: TextBaseline.alphabetic,
                                     children: [
-                                      Flexible(
-                                        child: Text(
-                                          _linearSenderName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: textTheme.bodySmall?.copyWith(
-                                            color: nameColor,
-                                            fontWeight: FontWeight.w700,
+                                      if (showSenderName) ...[
+                                        Flexible(
+                                          child: Text(
+                                            _linearSenderName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: textTheme.bodySmall?.copyWith(
+                                              color: nameColor,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 6),
+                                        const SizedBox(width: 6),
+                                      ],
                                       Text(
                                         _formatTime(
                                           widget.message.timestamp,
@@ -1480,6 +1650,213 @@ class _MessageBubbleState extends State<_MessageBubbleContent>
         ),
       ),
     );
+  }
+
+  Widget _buildCardLayout(
+    BuildContext context,
+    TfMessagePanelConfig panelConfig,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = AppLocalizations.of(context)!;
+    final mine = _linearMine;
+    final textColor = mine
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onSurface;
+    final nameColor = _linearSenderColor(colorScheme);
+    final timeColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.75);
+    final resolvedStyle = _resolveMessagePanelStyle(
+      context,
+      panelConfig,
+      colorScheme,
+      defaultRadius: TFRadius.card,
+    );
+    final highContrast = MediaQuery.highContrastOf(context);
+    final hasBgImage = AppState.instance.hasBackgroundImage;
+    Color cardColor = mine
+        ? Color.alphaBlend(
+            colorScheme.primaryContainer.withValues(alpha: 0.35),
+            colorScheme.surface,
+          )
+        : colorScheme.surfaceContainerLow;
+    if (resolvedStyle?.backgroundColor != null) {
+      cardColor = resolvedStyle!.backgroundColor!.withValues(
+        alpha: resolvedStyle.opacity,
+      );
+    } else if (highContrast) {
+      cardColor = cardColor.withValues(alpha: 1.0);
+    } else if (hasBgImage && cardColor.a > kLayoutBackgroundImageMaxOpacity) {
+      cardColor = cardColor.withValues(alpha: kLayoutBackgroundImageMaxOpacity);
+    }
+    final cardBorder =
+        resolvedStyle?.border ??
+        Border.all(
+          color: widget.message.mentionsMe
+              ? colorScheme.tertiary
+              : colorScheme.outlineVariant.withValues(alpha: 0.6),
+        );
+    final cardRadius = BorderRadius.circular(
+      resolvedStyle?.radius ?? TFRadius.card,
+    );
+    final cardShadows = resolvedStyle?.shadows ?? const <BoxShadow>[];
+    final outerVerticalPadding = switch (panelConfig.density) {
+      'compact' => 2.0,
+      'comfortable' => 8.0,
+      _ => 5.0,
+    };
+    final cardPadding = switch (panelConfig.density) {
+      'compact' => const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      'comfortable' => const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      _ => const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    };
+    final showAvatarInHeader =
+        panelConfig.showAvatars == 'always' ||
+        (panelConfig.showAvatars == 'group_only' && widget.isGroupChat);
+    final hasFooter =
+        mine &&
+        (widget.readReceiptLabel != null ||
+            widget.message.status != MessageStatus.sent);
+
+    final content = _buildMessageContent(
+      context,
+      colorScheme,
+      textTheme,
+      textColor,
+    );
+
+    final cardContent = Align(
+      key: ValueKey('message-alignment-${widget.message.id}'),
+      alignment: Alignment.centerLeft,
+      child: Material(
+        color: Colors.transparent,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: TFSpace.md,
+            vertical: outerVerticalPadding,
+          ),
+          child: MouseRegion(
+            onEnter: (_) => _scheduleShowHoverActions(),
+            onExit: (_) => _scheduleHideHoverActions(),
+            child: Listener(
+              onPointerDown: _handlePointerDown,
+              onPointerMove: _handlePointerMove,
+              onPointerUp: _cancelLongPress,
+              onPointerCancel: _cancelLongPress,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onSecondaryTapDown: (details) =>
+                    _secondaryTapPosition = details.globalPosition,
+                onSecondaryTap: _showDesktopMenu,
+                child: Container(
+                  key: _bubbleKey,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: cardRadius,
+                    border: cardBorder,
+                    boxShadow: cardShadows.isEmpty ? null : cardShadows,
+                  ),
+                  padding: cardPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          if (showAvatarInHeader) ...[
+                            _buildAvatar(colorScheme, _linearSenderAvatar),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (panelConfig.showNames)
+                                  Flexible(
+                                    child: Text(
+                                      _linearSenderName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: nameColor,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                if (widget.isPinned) ...[
+                                  const SizedBox(width: 6),
+                                  _linearBadge(
+                                    text: l10n.pinnedMessageLabel,
+                                    icon: Symbols.push_pin,
+                                    color: timeColor,
+                                  ),
+                                ],
+                                if (widget.isEssence && widget.essenceEnabled) ...[
+                                  const SizedBox(width: 6),
+                                  _linearBadge(
+                                    text: l10n.essenceName,
+                                    icon: Symbols.auto_awesome,
+                                    color: timeColor,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _formatTime(widget.message.timestamp, context),
+                            style: textTheme.labelSmall?.copyWith(
+                              color: timeColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      content,
+                      if (hasFooter) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            _buildStatusIndicator(context, timeColor),
+                            if (widget.readReceiptLabel != null) ...[
+                              const SizedBox(width: 6),
+                              _MessageReadReceipt(
+                                label: widget.readReceiptLabel!,
+                                avatarUrl: widget.readReceiptAvatarUrl,
+                                color: timeColor,
+                                style: textTheme.labelSmall,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      return MessageSwipeableWrapper(
+        messageId: widget.message.id,
+        isCurrentUser: widget.message.isMe,
+        onReply: widget.onReply == null
+            ? null
+            : () => widget.onReply!(widget.message),
+        onForward: widget.onForward == null
+            ? null
+            : () => widget.onForward!(widget.message),
+        onShowMenu: _showActionSheet,
+        child: cardContent,
+      );
+    }
+
+    return cardContent;
   }
 
   Widget _linearBadge({

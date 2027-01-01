@@ -49,14 +49,14 @@ void main() {
   });
 
   group('route authentication', () {
-    test('redirects unauthenticated protected routes to login', () {
+    test('redirects unauthenticated protected routes to communities', () {
       expect(
         AppRoutes.authRedirect(
           path: AppRoutes.chat,
           isLoggedIn: false,
           isRestoringSavedSession: false,
         ),
-        AppRoutes.login,
+        AppRoutes.communities,
       );
     });
 

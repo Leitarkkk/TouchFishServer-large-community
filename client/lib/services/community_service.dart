@@ -19,9 +19,13 @@ import 'domain_trust_service.dart';
 import 'external_auth_service.dart';
 import 'feature_flags.dart';
 import 'file_cache_service.dart';
+import 'layout_compat_service.dart';
+import '../widgets/layout/slot_renderer.dart';
+import '../widgets/layout/tf_layout_icon.dart';
+import 'layout_config_service.dart';
+import 'layout_image_loader.dart';
 import 'local_message_store.dart';
 import 'media_proxy_service.dart';
-import 'rsa_key_trust_service.dart';
 import 'secure_credentials.dart';
 import 'server_branding_service.dart';
 import 'theme_config_service.dart';
@@ -362,12 +366,17 @@ class CommunityService extends ChangeNotifier {
     if (!changed) return;
     TfApiClient.instance.invalidateCache();
     ExternalAuthService.instance.clear();
+    LayoutCompatService.instance.clearSessionOverrides();
+    LayoutImageLoader.instance.clearCache();
+    TfLayoutIcon.clearCache();
+    TfSlotRenderer.clearFrameCache();
     await ServerBrandingService.instance.reset();
     final prefix = key == null ? 'no_community_' : prefixFor(key);
     FileCacheService.selectCommunity(key ?? '');
     await Future.wait([
       MediaProxyService.instance.selectCommunity(key ?? ''),
       ThemeConfigService.instance.init(prefix: prefix),
+      LayoutConfigService.instance.init(prefix: prefix),
       FeatureFlags.instance.init(prefix: prefix),
     ]);
   }
@@ -565,6 +574,7 @@ class CommunityService extends ChangeNotifier {
     }
     await AuthState.clearStoredCredentials(prefs, prefix);
     await prefs.remove('$prefix${ThemeConfigService.defaultCacheKey}');
+    await prefs.remove('$prefix${LayoutConfigService.defaultCacheKey}');
     await prefs.remove('$prefix${FeatureFlags.cacheKey}');
     for (final name in prefs.getKeys()) {
       if (_belongsToCommunity(name, key)) {
@@ -574,12 +584,6 @@ class CommunityService extends ChangeNotifier {
     await LocalMessageStore.instance.removeCommunity(key);
     await FileCacheService.removeCommunity(key);
     await MediaProxyService.instance.removeCommunity(key);
-    final authority = Uri.parse(key).authority;
-    if (!_items.any(
-      (e) => e.key != key && Uri.parse(e.key).authority == authority,
-    )) {
-      await RsaKeyTrustService.instance.deleteKey(authority);
-    }
   }
 
   // Include the pre-migration aliases retained for recovery. Match an exact
@@ -656,9 +660,18 @@ class CommunityService extends ChangeNotifier {
       if (key == null || active!.locked) return false;
       await auth.init();
       DomainTrustService.instance.refreshServerHost();
-      unawaited(ThemeConfigService.instance.refresh());
+      final restored =
+          auth.rememberedUid != null && await auth.restoreSavedSession();
+      if (restored) {
+        unawaited(ThemeConfigService.instance.refresh());
+        unawaited(LayoutConfigService.instance.refresh());
+      } else {
+        // Keep neutral built-in styling until the user authenticates.
+        ThemeConfigService.instance.clearToBuiltIn();
+        LayoutConfigService.instance.clearToBuiltIn();
+      }
       unawaited(ServerBrandingService.instance.refresh());
-      return auth.rememberedUid != null && await auth.restoreSavedSession();
+      return restored;
     } finally {
       _switching = false;
       notifyListeners();

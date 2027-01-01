@@ -1,7 +1,10 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
+import '../../../models/layout_config.dart';
 import '../../../models/message_model.dart';
+import '../../../models/message_panel_config.dart';
 import '../../../models/room_message_history.dart';
 import '../../../models/chat_model.dart';
 import '../../../models/settings_service.dart';
@@ -113,6 +116,12 @@ class MessageListView extends StatelessWidget {
   /// 本轮新增消息
   final Set<String> entranceKeys;
 
+  /// 服务端布局下发的消息面板配置（为 null 时保持默认行为）
+  final TfMessagePanelConfig? panelConfig;
+
+  /// 服务端布局样式表
+  final List<TfCardStyle> layoutStyles;
+
   const MessageListView({
     super.key,
     required this.messages,
@@ -149,6 +158,8 @@ class MessageListView extends StatelessWidget {
     this.groupReadCounts = const {},
     this.entranceKeys = const {},
     this.highlightedMid,
+    this.panelConfig,
+    this.layoutStyles = const [],
   });
 
   @override
@@ -265,11 +276,43 @@ class MessageListView extends StatelessWidget {
               final previous = messageIndex > 0
                   ? messages[messageIndex - 1]
                   : null;
-              final showAvatar =
+              final isGroup = currentRoom?.type == ChatType.group;
+              final groupedShowAvatar =
                   previous == null ||
                   previous.senderUid != message.senderUid ||
                   message.timestamp.difference(previous.timestamp).inMinutes >=
                       5;
+              final activePanel = panelConfig;
+              final bool effectiveShowAvatar;
+              if (activePanel == null) {
+                effectiveShowAvatar = groupedShowAvatar;
+              } else if (activePanel.showAvatars == 'never') {
+                effectiveShowAvatar = false;
+              } else if (activePanel.showAvatars == 'always') {
+                effectiveShowAvatar = activePanel.variant == 'flat'
+                    ? groupedShowAvatar
+                    : true;
+              } else {
+                effectiveShowAvatar = isGroup ? groupedShowAvatar : false;
+              }
+              final bool showTimeDivider;
+              if (activePanel == null || activePanel.timeDivider == 'never') {
+                showTimeDivider = false;
+              } else if (activePanel.timeDivider == 'always') {
+                showTimeDivider = true;
+              } else {
+                showTimeDivider =
+                    previous == null ||
+                    !_isSameCalendarDay(
+                      previous.timestamp,
+                      message.timestamp,
+                    ) ||
+                    message.timestamp
+                            .difference(previous.timestamp)
+                            .abs()
+                            .inMinutes >=
+                        5;
+              }
               // 优先用 clientMid
               // TCP.ACK WAITING TRANSMISSTION((()))
               // ack id from clientMid -> mid
@@ -295,12 +338,15 @@ class MessageListView extends StatelessWidget {
                     canEssence: false,
                     essenceEnabled: essenceEnabled,
                     displayStyle: displayStyle,
+                    panelConfig: activePanel,
+                    layoutStyles: layoutStyles,
+                    isGroupChat: isGroup,
                   ),
                 );
               }
 
               final canModerateMessage =
-                  currentRoom?.type == ChatType.group &&
+                  isGroup &&
                   canModerateGroup &&
                   message.mid != null;
               final isEssenceMessage =
@@ -320,7 +366,7 @@ class MessageListView extends StatelessWidget {
                     : null,
                 onRetry: () => onRetry(message),
                 onQuoteTap: onQuoteTap,
-                showAvatar: showAvatar,
+                showAvatar: effectiveShowAvatar,
                 galleryItems: message.media == null || galleryItems.isEmpty
                     ? null
                     : galleryItems,
@@ -356,6 +402,9 @@ class MessageListView extends StatelessWidget {
                 ),
                 readReceiptAvatarUrl: _readReceiptAvatarUrlFor(message),
                 displayStyle: displayStyle,
+                panelConfig: activePanel,
+                layoutStyles: layoutStyles,
+                isGroupChat: isGroup,
               );
 
               // 落点闪烁
@@ -372,8 +421,22 @@ class MessageListView extends StatelessWidget {
                 child: highlighted,
               );
 
-              // 外层键始终存在
-              final keyed = KeyedSubtree(key: rowKey, child: selectionWrapped);
+              final rowBody = showTimeDivider
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _MessageTimeDivider(
+                          key: ValueKey('message-time-divider-$stableKey'),
+                          timestamp: message.timestamp,
+                        ),
+                        selectionWrapped,
+                      ],
+                    )
+                  : selectionWrapped;
+
+              // 外层键始终存在（time_divider 与 bubble 共享同一个 rowKey，不改变 itemCount）
+              final keyed = KeyedSubtree(key: rowKey, child: rowBody);
 
               if (bubbleHandlesSwipe) return keyed;
 
@@ -431,12 +494,58 @@ class MessageListView extends StatelessWidget {
     return l10n.chatReadReceiptRead;
   }
 
+  bool _isSameCalendarDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
   /// 私聊已读回执附上对方头像
   String? _readReceiptAvatarUrlFor(ChatMessage message) {
     if (currentRoom?.type != ChatType.direct) return null;
     if (!message.isMe || message.isDeleted || message.mid == null) return null;
     final avatar = currentRoom?.avatar;
     return avatar == null || avatar.isEmpty ? null : avatar;
+  }
+}
+
+class _MessageTimeDivider extends StatelessWidget {
+  static final DateFormat _hmFormat = DateFormat.Hm();
+  static final DateFormat _mdHmFormat = DateFormat('MM-dd HH:mm');
+
+  final DateTime timestamp;
+
+  const _MessageTimeDivider({super.key, required this.timestamp});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final now = DateTime.now();
+    final isToday =
+        now.year == timestamp.year &&
+        now.month == timestamp.month &&
+        now.day == timestamp.day;
+    final label = isToday
+        ? _hmFormat.format(timestamp)
+        : _mdHmFormat.format(timestamp);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
+            borderRadius: TFRadius.capsuleRadius,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

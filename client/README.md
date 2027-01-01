@@ -18,6 +18,16 @@
 TouchFish Client 是一个基于 Flutter 构建的现代化聊天客户端，旨在为 [TouchFish](https://github.com/2044-space-elevator/TouchFishServer) 提供流畅且跨平台的聊天体验。支持 Windows、macOS、Linux 以及移动设备（~~iOS~~ 和 Android），与 TouchFish 聊天协议完全兼容。
 
 
+## Fork 基线说明（TouchFishServer 集成分支）
+
+本目录是随 TouchFishServer 仓库一起维护的 TouchFish Client 分叉，已与上游
+[IloveScratch2/TouchFish-Client](https://github.com/ILoveScratch2/TouchFish-Client)
+彻底分离，后续改动不再逐次同步上游，只在本目录内开发。
+
+- 上游最后同步提交：`c1a37ff`（`chore(message): 优化背景图模式`）
+- 本分叉在上游之上新增服务端下发的主题与布局能力（见 `docs/api/theme.md`、`docs/api/layout.md`）
+- 旁路目录 `scratch/tf-client-src` 已归档，不再作为代码来源，避免两份副本混用
+
 ## 截图
 
 仍在开发中，敬请期待！

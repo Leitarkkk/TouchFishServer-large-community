@@ -7130,4 +7130,119 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get adminThemeNoPermission => 'Only root can edit the theme';
+
+  @override
+  String get layoutBlockPlaceholder => 'This block isn\'t available yet';
+
+  @override
+  String get layoutCustomNoteEmpty => 'No content';
+
+  @override
+  String get layoutInviteTitle => 'Invite pass';
+
+  @override
+  String get layoutInviteCodeLabel => 'Community code';
+
+  @override
+  String get layoutInviteCopy => 'Copy code';
+
+  @override
+  String get layoutInviteCopied => 'Invite code copied';
+
+  @override
+  String get layoutInviteEmpty =>
+      'No invite code is available for this community';
+
+  @override
+  String get layoutCommunityPulseTitle => 'Community pulse';
+
+  @override
+  String get layoutCommunityPulseEmpty =>
+      'Community activity data isn\'t available yet';
+
+  @override
+  String get communityInsecureHttpWarning => 'This community uses unencrypted HTTP without a pinned public key, so server key changes cannot be verified. Use HTTPS or pin an RSA public key via a community code or manual entry.';
+
+  @override
+  String get communityInsecureHttpBadge => 'HTTP (unpinned)';
+
+  @override
+  String get communitySelectTitle => 'Select community';
+
+  @override
+  String get communitySelectSubtitle => 'Choose a community first. Its custom theme, layout, icons, and background load only after sign-in.';
+
+  @override
+  String get communitySelectEmpty => 'No communities yet. Tap Community code or Add server in the top-right corner.';
+
+  @override
+  String get communityMoreOptions => 'More options';
+
+  @override
+  String get communitySwitchTooltip => 'Switch community';
+
+  @override
+  String get layoutDisplayModeTooltip => 'Display mode';
+
+  @override
+  String get layoutDisplayModeHeader => 'Display mode (saved per community)';
+
+  @override
+  String get layoutDisplayModeAuto => 'Auto (default)';
+
+  @override
+  String get layoutDisplayModeCompat => 'Always use compatibility mode';
+
+  @override
+  String get layoutDisplayModeSite => 'Always use site layout';
+
+  @override
+  String get layoutDisplayModeAutoShort => 'Auto';
+
+  @override
+  String get layoutDisplayModeCompatShort => 'Compat mode';
+
+  @override
+  String get layoutDisplayModeSiteShort => 'Site layout';
+
+  @override
+  String get layoutCompatDialogTitle => 'Layout display issue detected';
+
+  @override
+  String get layoutCompatRememberChoice => 'Remember choice for this community';
+
+  @override
+  String get layoutCompatKeepAsIs => 'Keep as is';
+
+  @override
+  String get layoutCompatOpenInCompat => 'Open in compatibility mode';
+
+  @override
+  String layoutDraftPreviewIssues(int count, String detail) {
+    return 'Draft preview · $count issue(s) ($detail)';
+  }
+
+  @override
+  String get layoutDraftPreviewOk => 'Draft preview · compatibility checks passed';
+
+  @override
+  String get layoutDraftPreviewExit => 'Exit preview';
+
+  @override
+  String get debugLayoutDraftPreviewTitle => 'Layout draft preview (layout_draft)';
+
+  @override
+  String get debugLayoutDraftPreviewOnSubtitle => 'Previewing the unpublished server draft. Compatibility diagnostics appear in the top-right corner.';
+
+  @override
+  String get debugLayoutDraftPreviewOffSubtitle => 'Root only: fetch server layout_draft and preview it temporarily.';
+
+  @override
+  String get debugLayoutDraftPreviewDisabled => 'Exited layout draft preview';
+
+  @override
+  String get debugLayoutDraftPreviewEnabled => 'Layout draft preview enabled';
+
+  @override
+  String get debugLayoutDraftPreviewEmpty => 'No layout_draft is currently available on the server';
 }

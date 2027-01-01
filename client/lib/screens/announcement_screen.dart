@@ -4,22 +4,32 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/app_localizations.dart';
 import '../models/announcement_model.dart';
+import '../models/layout_config.dart';
 import '../models/notification_model.dart';
 import '../routes/app_routes.dart';
-import '../services/api/tf_api_client.dart';
 import '../services/auth_state.dart';
+import '../services/layout_compat_service.dart';
+import '../services/layout_config_service.dart';
 import '../services/notification_service.dart';
-import '../models/settings_service.dart';
-import '../services/snackbar_service.dart';
+import '../theme/tokens.dart';
 import '../utils/format.dart';
 import '../utils/talker.dart';
 import '../widgets/admin_ui.dart';
-import '../widgets/markdown_renderer.dart';
+import '../widgets/layout/blocks/announcement_blocks.dart';
+import '../widgets/layout/page_layout_renderer.dart';
+import '../widgets/layout/slot_renderer.dart';
+import '../widgets/layout/tf_shell_app_bar.dart';
 import '../widgets/ui/skeleton.dart';
-import '../widgets/text_entry_dialog.dart';
 
 class AnnouncementScreen extends StatefulWidget {
-  const AnnouncementScreen({super.key});
+  final TfLayoutConfig? layoutConfigOverride;
+  final AnnouncementLoader? announcementLoader;
+
+  const AnnouncementScreen({
+    super.key,
+    this.layoutConfigOverride,
+    this.announcementLoader,
+  });
 
   @override
   State<AnnouncementScreen> createState() => _AnnouncementScreenState();
@@ -32,6 +42,7 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
   bool _isLoading = true;
   String? _error;
   final _notificationService = NotificationService.instance;
+  final AnnouncementRefreshSignal _layoutRefresh = AnnouncementRefreshSignal();
 
   /// 公告类通知去重
   final Set<String> _seenNotificationKeys = {};
@@ -44,8 +55,16 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
   @override
   void initState() {
     super.initState();
+    registerAnnouncementLayoutBlocks();
+    LayoutConfigService.instance.addListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.addListener(_onLayoutConfigChanged);
     _notificationService.addListener(_onNotificationsChanged);
     _load();
+  }
+
+  void _onLayoutConfigChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
@@ -67,6 +86,9 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     _coalesceTimer = null;
     _router?.routerDelegate.removeListener(_onRouteChanged);
     _notificationService.removeListener(_onNotificationsChanged);
+    LayoutConfigService.instance.removeListener(_onLayoutConfigChanged);
+    LayoutCompatService.instance.removeListener(_onLayoutConfigChanged);
+    _layoutRefresh.dispose();
     super.dispose();
   }
 
@@ -76,7 +98,8 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     if (router == null) return;
     final loc = router.routerDelegate.currentConfiguration.uri.path;
     final enteredAnnouncement =
-        loc == AppRoutes.announcement && _lastLocation != AppRoutes.announcement;
+        loc == AppRoutes.announcement &&
+        _lastLocation != AppRoutes.announcement;
     _lastLocation = loc;
     if (enteredAnnouncement && mounted) _load(showLoading: false);
   }
@@ -107,8 +130,8 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
       _error = null;
     });
     try {
-      final list = await TfApiClient.instance.getAnnouncements();
-      await _resolveSenderNames(list);
+      final loader = widget.announcementLoader ?? defaultAnnouncementLoader;
+      final list = await loader();
       if (!mounted) return;
       setState(() {
         _announcements = list;
@@ -130,144 +153,21 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     }
   }
 
-  Future<void> _resolveSenderNames(List<Announcement> list) async {
-    final uids = list.map((a) => a.sender).toSet().toList();
-    final nameMap = <int, String>{};
-    // 分批拉取
-    const batchSize = 5;
-    for (var i = 0; i < uids.length; i += batchSize) {
-      final batch = uids.skip(i).take(batchSize);
-      final profiles = await Future.wait(
-        batch.map((uid) => TfApiClient.instance.getUserByUid(uid)),
-      );
-      for (final p in profiles) {
-        if (p == null) continue;
-        final id = int.tryParse(p.uid);
-        if (id != null) nameMap[id] = p.username;
-      }
-    }
-    // 按下标写回
-    for (var i = 0; i < list.length; i++) {
-      final name = nameMap[list[i].sender];
-      if (name != null) list[i] = list[i].copyWith(senderName: name);
-    }
-  }
-
   bool get _isAdmin => AuthState.instance.currentUser?.hasAdminAccess ?? false;
 
   Future<void> _showCreateDialog() async {
-    final l10n = AppLocalizations.of(context)!;
-    // 输入框用 TextEntryDialog 自带的控制器：这里手工 dispose 会在弹窗退场
-    // 动画还没结束时把仍挂在 TextField 上的控制器销毁。
-    final content = await showDialog<String>(
-      context: context,
-      builder: (_) => TextEntryDialog(
-        title: l10n.announcementCreate,
-        hintText: l10n.announcementCreateHint,
-        cancelLabel: l10n.cancel,
-        confirmLabel: l10n.confirm,
-        icon: Icons.campaign,
-        maxLines: 5,
-        allowEmpty: true,
-      ),
-    );
-    if (content == null || !mounted) return;
-    if (content.isEmpty) {
-      TouchFishSnackbarService.instance.show(l10n.announcementCreateEmpty);
-      return;
-    }
-    final uid = AuthState.instance.uid;
-    final password = AuthState.instance.password;
-    if (uid == null || password == null) return;
-    final success = await TfApiClient.instance.createAnnouncement(
-      uid,
-      password,
-      content,
-    );
-    if (mounted) {
-      TouchFishSnackbarService.instance.show(
-        success
-            ? l10n.announcementCreateSuccess
-            : l10n.announcementCreateFailed,
-      );
-      if (success) _load();
-    }
+    final success = await createAnnouncementWithDialog(context);
+    if (success && mounted) _load();
   }
 
   Future<void> _showEditDialog(Announcement a) async {
-    final l10n = AppLocalizations.of(context)!;
-    final content = await showDialog<String>(
-      context: context,
-      builder: (_) => TextEntryDialog(
-        title: l10n.announcementEdit,
-        hintText: l10n.announcementEditHint,
-        cancelLabel: l10n.cancel,
-        confirmLabel: l10n.confirm,
-        icon: Icons.edit,
-        initialValue: a.content,
-        maxLines: 5,
-        allowEmpty: true,
-      ),
-    );
-    if (content == null || !mounted) return;
-    if (content.isEmpty) {
-      TouchFishSnackbarService.instance.show(l10n.announcementEditEmpty);
-      return;
-    }
-    final uid = AuthState.instance.uid;
-    final password = AuthState.instance.password;
-    if (uid == null || password == null) return;
-    final success = await TfApiClient.instance.editAnnouncement(
-      uid,
-      password,
-      a.timeStamp,
-      content,
-    );
-    if (mounted) {
-      TouchFishSnackbarService.instance.show(
-        success ? l10n.announcementEditSuccess : l10n.announcementEditFailed,
-      );
-      if (success) _load();
-    }
+    final success = await editAnnouncementWithDialog(context, a);
+    if (success && mounted) _load();
   }
 
   Future<void> _confirmDelete(Announcement a) async {
-    final l10n = AppLocalizations.of(context)!;
-    final confirmed = await showAdminConfirmDialog(
-      context,
-      title: l10n.announcementDelete,
-      message: l10n.announcementDeleteConfirm,
-      content: Text(
-        a.content,
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      ),
-      confirmLabel: l10n.confirm,
-      icon: Icons.delete_outline,
-      destructive: true,
-    );
-    if (!confirmed) return;
-
-    final uid = AuthState.instance.uid;
-    final password = AuthState.instance.password;
-    if (uid == null || password == null) return;
-    final success = await TfApiClient.instance.deleteAnnouncement(
-      uid,
-      password,
-      a.timeStamp,
-    );
-    if (mounted) {
-      final l10n = AppLocalizations.of(context)!;
-      TouchFishSnackbarService.instance.show(
-        success
-            ? l10n.announcementDeleteSuccess
-            : l10n.announcementDeleteFailed,
-      );
-      if (success) _load();
-    }
+    final success = await deleteAnnouncementWithConfirm(context, a);
+    if (success && mounted) _load();
   }
 
   Future<void> _showNotificationList() async {
@@ -283,62 +183,185 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
     _notificationService.markAnnouncementRead();
   }
 
+  Widget _buildNotificationAction(
+    AppLocalizations l10n,
+    int badgeCount,
+    ColorScheme colorScheme,
+  ) {
+    return Stack(
+      children: [
+        IconButton(
+          icon: const Icon(Icons.notifications_outlined),
+          tooltip: l10n.notificationTabNotifications,
+          onPressed: _showNotificationList,
+        ),
+        if (badgeCount > 0)
+          Positioned(
+            right: 6,
+            top: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: colorScheme.error,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              constraints: const BoxConstraints(minWidth: 16, minHeight: 14),
+              child: Text(
+                badgeCount > 99 ? '99+' : '$badgeCount',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onError,
+                  fontWeight: FontWeight.w600,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAdminFab() {
+    if (!_isAdmin) return const SizedBox.shrink();
+    return FloatingActionButton(
+      heroTag: 'announcement-fab',
+      onPressed: _showCreateDialog,
+      child: const Icon(Icons.add),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final badgeCount = _badgeCount;
     final colorScheme = Theme.of(context).colorScheme;
+    final size = TfLayoutSize.fromWidth(MediaQuery.sizeOf(context).width);
+    final config =
+        widget.layoutConfigOverride ??
+        LayoutCompatService.instance.resolveEffectiveConfig(
+          LayoutConfigService.instance.config,
+        );
+    final notificationAction = _buildNotificationAction(
+      l10n,
+      badgeCount,
+      colorScheme,
+    );
+    final fab = _isAdmin ? _buildAdminFab() : null;
 
-    return AdminPageScaffold(
-      title: l10n.announcementTitle,
-      maxWidth: 720,
-      actions: [
-        Stack(
+    if (!config.hasPageConfig('announcement', size)) {
+      return AdminPageScaffold(
+        title: l10n.announcementTitle,
+        maxWidth: 720,
+        actions: [notificationAction],
+        floatingActionButton: fab,
+        body: _buildAnnouncementList(l10n),
+      );
+    }
+
+    final layout = config.pageLayout('announcement', size)!;
+    final asideSlot = layout.slots['aside'];
+    final sideBySide =
+        size == TfLayoutSize.expanded &&
+        asideSlot != null &&
+        asideSlot.blocks.isNotEmpty &&
+        layout.slots.containsKey('main');
+    final configuredBody = _buildConfiguredBody(
+      context,
+      l10n,
+      config,
+      size,
+      asideSlot,
+      sideBySide,
+    );
+    final hasShellAppBar =
+        TfShellChromeScope.maybeOf(context)?.hasShellAppBar ?? false;
+    if (hasShellAppBar) {
+      return Scaffold(
+        body: Stack(
           children: [
-            IconButton(
-              icon: const Icon(Icons.notifications_outlined),
-              tooltip: l10n.notificationTabNotifications,
-              onPressed: _showNotificationList,
-            ),
-            if (badgeCount > 0)
-              Positioned(
-                right: 6,
-                top: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colorScheme.error,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  constraints: const BoxConstraints(
-                    minWidth: 16,
-                    minHeight: 14,
-                  ),
-                  child: Text(
-                    badgeCount > 99 ? '99+' : '$badgeCount',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onError,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
+            Positioned.fill(child: configuredBody),
+            Positioned(
+              top: TFSpace.sm,
+              right: TFSpace.sm,
+              child: Material(
+                color: colorScheme.surfaceContainerLowest,
+                elevation: 3,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: notificationAction,
               ),
+            ),
           ],
         ),
-      ],
-      floatingActionButton: _isAdmin
-          ? FloatingActionButton(
-              heroTag: 'announcement-fab',
-              onPressed: _showCreateDialog,
-              child: const Icon(Icons.add),
-            )
-          : null,
-      body: _buildAnnouncementList(l10n),
+        floatingActionButton: fab,
+      );
+    }
+    return AdminPageScaffold(
+      title: l10n.announcementTitle,
+      maxWidth: sideBySide ? 1120 : 720,
+      actions: [notificationAction],
+      floatingActionButton: fab,
+      body: configuredBody,
     );
+  }
+
+  Widget _buildConfiguredBody(
+    BuildContext context,
+    AppLocalizations l10n,
+    TfLayoutConfig config,
+    TfLayoutSize size,
+    TfSlotLayout? asideSlot,
+    bool sideBySide,
+  ) {
+    return RefreshIndicator(
+      onRefresh: _refreshConfigured,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          TFSpace.lg,
+          TFSpace.sm,
+          TFSpace.lg,
+          TFSpace.xxl + TFSpace.giant,
+        ),
+        child: AnnouncementBlockScope(
+          loader: widget.announcementLoader,
+          refresh: _layoutRefresh,
+          isAdminOverride: _isAdmin,
+          child: TfPageLayoutRenderer(
+            page: 'announcement',
+            size: size,
+            config: config,
+            fallbackBuilder: (_) => _buildAnnouncementList(l10n),
+            slotOrder: sideBySide ? const ['header', 'main'] : null,
+            slotLayoutBuilder: (context, slotName, slot, slotWidget) {
+              if (sideBySide && slotName == 'main' && asideSlot != null) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 2, child: slotWidget),
+                    const SizedBox(width: TFSpace.lg),
+                    SizedBox(
+                      width: 300,
+                      child: TfSlotRenderer(
+                        slot: asideSlot,
+                        page: 'announcement',
+                        size: size,
+                        config: config,
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return slotWidget;
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _refreshConfigured() async {
+    _layoutRefresh.trigger();
+    await _load(showLoading: false);
   }
 
   Widget _buildAnnouncementList(AppLocalizations l10n) {
@@ -362,7 +385,7 @@ class _AnnouncementScreenState extends State<AnnouncementScreen> {
           : ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               itemCount: list.length,
-              itemBuilder: (context, index) => _AnnouncementCard(
+              itemBuilder: (context, index) => AnnouncementCard(
                 announcement: list[index],
                 isAdmin: _isAdmin,
                 onEdit: () => _showEditDialog(list[index]),
@@ -453,101 +476,6 @@ class _AnnouncementNotificationSheet extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _AnnouncementCard extends StatelessWidget {
-  final Announcement announcement;
-  final bool isAdmin;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  const _AnnouncementCard({
-    required this.announcement,
-    required this.isAdmin,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    final senderLabel =
-        announcement.senderName ??
-        l10n.announcementSenderFallback('${announcement.sender}');
-    final timeLabel = _formatAnnouncementTime(announcement.dateTime);
-
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.campaign_outlined,
-                  size: 24,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        senderLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        timeLabel,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (isAdmin) ...[
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined),
-                    tooltip: l10n.announcementEdit,
-                    iconSize: 18,
-                    onPressed: onEdit,
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      Icons.delete_outline,
-                      color: theme.colorScheme.error,
-                    ),
-                    tooltip: l10n.announcementDelete,
-                    iconSize: 18,
-                    onPressed: onDelete,
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (SettingsService.instance.getValue<bool>(
-              'enableMarkdownRendering',
-              true,
-            ))
-              MarkdownRenderer(data: announcement.content, selectable: true)
-            else
-              SelectableText(announcement.content),
-          ],
-        ),
-      ),
     );
   }
 }
